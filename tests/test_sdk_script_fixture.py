@@ -58,17 +58,20 @@ class _RecordingCredentialProvider:
         return _ScopedRecordingCredentialProvider(self._documents, self.reads)
 
 
-def test_sdk_script_image_matches_ep_contracts_release() -> None:
+def test_sdk_script_image_uses_the_ep_contracts_source() -> None:
     project = tomllib.loads((Path(__file__).parents[1] / "pyproject.toml").read_text())
-    dependency = next(
-        dependency
-        for dependency in project["project"]["dependencies"]
-        if dependency.startswith("syntara-plugin-contracts==")
+    contracts_source = project["tool"]["uv"]["sources"]["syntara-plugin-contracts"]
+    dependency = (
+        "syntara-plugin-contracts @ git+"
+        f"{contracts_source['git']}@{contracts_source['rev']}"
+        f"#subdirectory={contracts_source['subdirectory']}"
     )
     containerfile = (Path(__file__).parent / "fixtures" / "sdk_script" / "Containerfile").read_text()
     e2e_harness = (Path(__file__).parents[1] / "tools" / "konflux-run-e2e.sh").read_text()
     match = re.search(
-        r'^RUN pip install --no-cache-dir "(syntara-plugin-contracts==[^"\n]+)"$', containerfile, re.MULTILINE
+        r'^RUN pip install --no-cache-dir "(syntara-plugin-contracts @ git\+[^"\n]+)"$',
+        containerfile,
+        re.MULTILINE,
     )
     e2e_match = re.search(r'--with "(syntara-plugin-contracts==[^"\n]+)"', e2e_harness)
 
