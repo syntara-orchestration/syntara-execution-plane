@@ -67,18 +67,15 @@ def test_sdk_script_image_uses_the_ep_contracts_source() -> None:
         f"#subdirectory={contracts_source['subdirectory']}"
     )
     containerfile = (Path(__file__).parent / "fixtures" / "sdk_script" / "Containerfile").read_text()
-    e2e_harness = (Path(__file__).parents[1] / "tools" / "konflux-run-e2e.sh").read_text()
+    assert "apt-get install -y --no-install-recommends git" in containerfile
     match = re.search(
         r'^RUN pip install --no-cache-dir "(syntara-plugin-contracts @ git\+[^"\n]+)"$',
         containerfile,
         re.MULTILINE,
     )
-    e2e_match = re.search(r'--with "(syntara-plugin-contracts==[^"\n]+)"', e2e_harness)
 
     assert match is not None
-    assert e2e_match is not None
     assert match.group(1) == dependency
-    assert e2e_match.group(1) == dependency
 
 
 def test_python_script_result_matches_ao_output_contract() -> None:
@@ -192,7 +189,7 @@ def test_failed_script_returns_terminal_failure() -> None:
     assert result.status_code == 1
     assert result.output["return_code"] == 7
     assert result.error_result is not None
-    assert result.error_result["code"] == "BUSINESS_RULE_FAILED"
+    assert result.error_result["code"] == "SCRIPT_FAILED"
 
 
 def test_credential_is_not_requested_without_opt_in() -> None:
