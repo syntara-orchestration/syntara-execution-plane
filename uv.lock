@@ -549,6 +549,7 @@ wheels = [
 
 [[package]]
 name = "execution-plane"
+version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "alembic" },
@@ -605,7 +606,7 @@ requires-dist = [
     { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.0.0" },
     { name = "sqlmodel", specifier = ">=0.0.22" },
     { name = "structlog", specifier = ">=24.0.0" },
-    { name = "syntara-plugin-contracts", specifier = "==0.1.0a8" },
+    { name = "syntara-plugin-contracts", git = "https://github.com/syntara-orchestration/syntara-plugin-sdk.git?subdirectory=sdks%2Fpython%2Fpackages%2Fcontracts&rev=3beee24d59c62b52b8df5a435a36022682173ab2" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.34.0" },
 ]
 
@@ -1930,8 +1931,8 @@ wheels = [
 
 [[package]]
 name = "syntara-plugin-contracts"
-version = "0.1.0a8"
-source = { registry = "https://pypi.org/simple" }
+version = "0.1.0a7"
+source = { git = "https://github.com/syntara-orchestration/syntara-plugin-sdk.git?subdirectory=sdks%2Fpython%2Fpackages%2Fcontracts&rev=3beee24d59c62b52b8df5a435a36022682173ab2#3beee24d59c62b52b8df5a435a36022682173ab2" }
 dependencies = [
     { name = "grpcio" },
     { name = "jsonschema" },
@@ -1940,10 +1941,6 @@ dependencies = [
     { name = "pydantic" },
     { name = "pyyaml" },
     { name = "referencing" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/3e/64/907da11affd8fc6fe0af5997e9259f87ad93c2cf0e4eb7d539f1f864dad5/syntara_plugin_contracts-0.1.0a8.tar.gz", hash = "sha256:bb271c00e76d78efb490913ec21a94f62a31ab5f95dd6fa1d3c6274783e4a9ff", size = 158058, upload-time = "2026-12-01T20:17:38.773Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/5b/5e/41fe96dd71f7040238c2b3576c57a19af5d97fb70d4c9ad0e7770b38a85a/syntara_plugin_contracts-0.1.0a8-py3-none-any.whl", hash = "sha256:8b80f6a5b7c8e926898cf4ebeb54221e3128aaf6a3f14f2650f7f8438b752178", size = 209786, upload-time = "2026-12-01T20:17:37.454Z" },
 ]
 
 [[package]]
