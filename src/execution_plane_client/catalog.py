@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from execution_plane_client.commands.base import CommandPayload
 from execution_plane_client.commands.bulk_work import WorkCancelBulk, WorkDeleteBulk
 from execution_plane_client.commands.clusters import ClusterDelete, ClusterRegister, ClusterUpdate
-from execution_plane_client.commands.control import Completion
+from execution_plane_client.commands.control import Completion, PartialResult
 from execution_plane_client.commands.credentials import CredentialResolveCluster, CredentialResolveWorkload
 from execution_plane_client.commands.targets import TargetDelete, TargetHealth, TargetRegister, TargetUpdate
 from execution_plane_client.commands.work import WorkExecute
@@ -32,6 +32,7 @@ class CommandCatalog:
             WorkCancelBulk,
             WorkDeleteBulk,
             Completion,
+            PartialResult,
             CredentialResolveCluster,
             CredentialResolveWorkload,
             ClusterRegister,

@@ -71,6 +71,17 @@ def _command_schemas(
     completion_envelope["description"] = "Work completion sent to the configured caller's command ingress."
     completion_envelope["properties"]["command"] = {"$ref": completion_ref}
     schemas["CompletionMessageEnvelope"] = completion_envelope
+    partial_result = next(
+        definition for definition in outbound if definition.command_type == "work.execute.partial_result"
+    )
+    partial_result_name = (
+        f"{partial_result.payload_schema.__name__.removesuffix('Command')}CommandV{partial_result.revision}"
+    )
+    partial_result_envelope = deepcopy(schemas["MessageEnvelope"])
+    partial_result_envelope["title"] = "PartialResultMessageEnvelope"
+    partial_result_envelope["description"] = "Non-terminal workload snapshot sent to the configured caller."
+    partial_result_envelope["properties"]["command"] = {"$ref": _ref(partial_result_name)}
+    schemas["PartialResultMessageEnvelope"] = partial_result_envelope
     return schemas
 
 
@@ -95,7 +106,7 @@ def configure_command_openapi(
     capabilities: CapabilitiesRead,
     outbound: list[CommandDefinition],
 ) -> None:
-    """Add reusable command components and the outbound completion webhook to OpenAPI."""
+    """Add reusable command components and the outbound callback webhooks to OpenAPI."""
     incoming = [
         catalog.definition(kind, revision)
         for kind, revisions in capabilities.commands.items()
@@ -127,6 +138,28 @@ def configure_command_openapi(
                     "responses": {
                         "2XX": {
                             "description": "The completion command was handled.",
+                            "content": {"application/json": {"schema": {"$ref": _ref("TransportReceipt")}}},
+                        },
+                    },
+                },
+            },
+            "work.execute.partial_result": {
+                "post": {
+                    "summary": "Notify the caller of a non-terminal partial-result snapshot",
+                    "description": (
+                        "EP sends this best-effort command to EP_COMPLETION_CALLBACK_URL. "
+                        "The caller acknowledges it with a receipt containing the same message_id."
+                    ),
+                    "operationId": "notify_work_partial_result",
+                    "requestBody": {
+                        "required": True,
+                        "content": {
+                            "application/json": {"schema": {"$ref": _ref(names["PartialResultMessageEnvelope"])}}
+                        },
+                    },
+                    "responses": {
+                        "2XX": {
+                            "description": "The partial-result command was handled.",
                             "content": {"application/json": {"schema": {"$ref": _ref("TransportReceipt")}}},
                         },
                     },

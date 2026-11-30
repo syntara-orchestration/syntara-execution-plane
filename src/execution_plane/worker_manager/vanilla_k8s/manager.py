@@ -36,11 +36,13 @@ from execution_plane_client.models.work_item import WorkItemStatus
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from uuid import UUID
 
     from syntara_plugin.runtime import ContainerLogBatch
     from syntara_plugin.runtime.container import CredentialResolver
 
     from execution_plane.cluster.cluster_store import ClusterStore
+    from execution_plane.completion_notifier.notifier import CompletionNotifier
     from execution_plane.config.settings import Settings
     from execution_plane.credential_resolution.cluster import ClusterCredentialResolver
     from execution_plane.credential_resolution.workload import WorkloadCredentialResolver
@@ -67,6 +69,9 @@ class _DispatchContext:
     output_config: dict[str, str] | None
     identity: str
     attempt_id: str
+    work_item_id: UUID
+    client_id: str
+    attempt_generation: int
     target_config: dict[str, Any]
     cancelled: threading.Event
     execution_start: Callable[[], None]
@@ -131,6 +136,7 @@ class VanillaK8sWorkerManager(WorkerManagerBase):
         *,
         cluster_credential_resolver: ClusterCredentialResolver,
         workload_credential_resolver: WorkloadCredentialResolver,
+        partial_result_notifier: CompletionNotifier | None = None,
     ) -> None:
         """Bind this backend to EP-owned stores and cold-start settings."""
         super().__init__(work_progress)
@@ -139,6 +145,7 @@ class VanillaK8sWorkerManager(WorkerManagerBase):
         self._settings = settings
         self._cluster_credential_resolver = cluster_credential_resolver
         self._workload_credential_resolver = workload_credential_resolver
+        self._partial_result_notifier = partial_result_notifier
 
     async def _dispatch(self, work_item: WorkItem) -> dict[str, Any]:
         """Allocate the worker, stream its result, and persist the WorkItem outcome.
@@ -218,6 +225,9 @@ class VanillaK8sWorkerManager(WorkerManagerBase):
             output_config=command.output_config,
             identity=identity,
             attempt_id=attempt_id,
+            work_item_id=work_item.id,
+            client_id=work_item.client_id,
+            attempt_generation=work_item.claim_generation,
             target_config=self._k8s_target(target, cluster, credential),
             cancelled=threading.Event(),
             execution_start=self.execution_start_callback(work_item),
@@ -262,6 +272,7 @@ class VanillaK8sWorkerManager(WorkerManagerBase):
         on_resource: Callable[[str, str | None, str, str | None], None],
     ) -> asyncio.Future[dict[str, Any]]:
         """Submit blocking transport work without creating a detached asyncio task."""
+        loop = asyncio.get_running_loop()
         return asyncio.get_running_loop().run_in_executor(
             None,
             contextvars.copy_context().run,
@@ -279,7 +290,7 @@ class VanillaK8sWorkerManager(WorkerManagerBase):
                     context.target_config["namespace"]
                 ),
                 cancelled=cancelled,
-                progress=partial(self._log_progress, context.identity),
+                progress=partial(self._handle_progress, context=context, loop=loop),
                 on_result=on_result,
                 on_resource=on_resource,
                 on_execute_submitted=partial(self._mark_execute_submitted, context),
@@ -431,6 +442,42 @@ class VanillaK8sWorkerManager(WorkerManagerBase):
             logger.warning("Kubernetes worker cleanup failed", work_item_id=identity)
         elif node_event == "cleanup_deferred":
             logger.info("Kubernetes worker cleanup deferred", work_item_id=identity)
+
+    def _handle_progress(
+        self,
+        frame: dict[str, Any],
+        *,
+        context: _DispatchContext,
+        loop: asyncio.AbstractEventLoop,
+    ) -> None:
+        """Forward structured snapshots asynchronously and retain safe operational progress logging."""
+        if frame.get("kind") != "partial_result":
+            self._log_progress(context.identity, frame)
+            return
+        snapshot = frame.get("data")
+        if not isinstance(snapshot, dict) or self._partial_result_notifier is None:
+            logger.debug("Partial-result snapshot was not queued", work_item_id=context.identity)
+            return
+        data = snapshot.get("data")
+        if not isinstance(data, dict):
+            logger.warning("Partial-result snapshot had an invalid object payload", work_item_id=context.identity)
+            return
+        sequence = snapshot.get("sequence")
+        is_last = snapshot.get("is_last")
+        if type(sequence) is not int or sequence <= 0 or type(is_last) is not bool:
+            logger.warning("Partial-result snapshot had invalid progress metadata", work_item_id=context.identity)
+            return
+        self._partial_result_notifier.submit_partial_result(
+            loop=loop,
+            work_item_id=context.work_item_id,
+            runtime_context=context.runtime_context,
+            client_id=context.client_id,
+            attempt_generation=context.attempt_generation,
+            invocation_id=context.attempt_id,
+            sequence=sequence,
+            is_last=is_last,
+            data=data,
+        )
 
     def _mark_execute_submitted(self, context: _DispatchContext) -> None:
         """Persist execution start at the exact Execute submission boundary."""

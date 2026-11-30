@@ -300,3 +300,78 @@ async def test_dispatch_passes_stored_runtime_context_to_plugin(monkeypatch):
         assert context.identity == str(work_item.id)
         assert context.attempt_id == f"{work_item.id}-{work_item.claim_generation}"
         assert context.runtime_context == work_item.runtime_context
+
+
+def test_partial_result_progress_forwards_runtime_context_to_notifier():
+    """Forward the activity correlation context with the SDK partial snapshot."""
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    from uuid import uuid4
+
+    from execution_plane.worker_manager.vanilla_k8s.manager import VanillaK8sWorkerManager
+
+    notifier = Mock()
+    manager = object.__new__(VanillaK8sWorkerManager)
+    manager._partial_result_notifier = notifier
+    work_item_id = uuid4()
+    runtime_context = {
+        "execution_id": str(uuid4()),
+        "temporal_activity_id": "script_iter_2",
+    }
+    context = SimpleNamespace(
+        identity="worker-attempt",
+        work_item_id=work_item_id,
+        runtime_context=runtime_context,
+        client_id="ao",
+        attempt_generation=3,
+        attempt_id=f"{work_item_id}-3",
+    )
+    callback_loop = object()
+
+    manager._handle_progress(
+        {
+            "kind": "partial_result",
+            "event": "running",
+            "data": {"sequence": 6, "is_last": True, "data": {"job_id": 42}},
+        },
+        context=context,
+        loop=callback_loop,
+    )
+
+    notifier.submit_partial_result.assert_called_once_with(
+        loop=callback_loop,
+        work_item_id=work_item_id,
+        runtime_context=runtime_context,
+        client_id="ao",
+        attempt_generation=3,
+        invocation_id=f"{work_item_id}-3",
+        sequence=6,
+        is_last=True,
+        data={"job_id": 42},
+    )
+
+
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        {"sequence": 0, "is_last": False},
+        {"sequence": True, "is_last": False},
+        {"sequence": 1, "is_last": 1},
+    ],
+)
+def test_partial_result_progress_drops_invalid_metadata(metadata):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from execution_plane.worker_manager.vanilla_k8s.manager import VanillaK8sWorkerManager
+
+    notifier = Mock()
+    manager = object.__new__(VanillaK8sWorkerManager)
+    manager._partial_result_notifier = notifier
+    manager._handle_progress(
+        {"kind": "partial_result", "data": metadata | {"data": {"job_id": 42}}},
+        context=SimpleNamespace(identity="worker-attempt"),
+        loop=object(),
+    )
+
+    notifier.submit_partial_result.assert_not_called()

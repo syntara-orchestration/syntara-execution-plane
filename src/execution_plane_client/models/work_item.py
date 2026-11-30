@@ -52,7 +52,8 @@ class WorkItemRead(BaseModel):
         description=(
             "Primary key of this EP work item, equal to work.execute.payload.work_item_id supplied at creation. "
             "Use it to read or cancel this item and correlate completion or credential callbacks. "
-            "Syntara uses ActivityExecution.id; runtime_context.execution_id identifies its containing execution."
+            "Syntara normally uses ActivityExecution.id directly and runtime_context to correlate loop iterations; "
+            "runtime_context.execution_id identifies the containing execution."
         )
     )
     runtime_context: RuntimeContext = Field(default_factory=dict)

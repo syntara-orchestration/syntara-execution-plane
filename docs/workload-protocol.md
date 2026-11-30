@@ -100,6 +100,16 @@ Runtime Failure events are separate from deliberate failed Results. Errors
 after Execute may have been submitted never cause automatic replay. A lost
 terminal outcome requires reconciliation. Results are persisted before cleanup.
 
+The SDK PR for partial-result progress adds an optional `partial_result` to an
+ordinary progress event and advances the runtime ABI to
+`syntara.container/v1alpha2`. EP forwards each validated snapshot as the
+non-terminal `work.execute.partial_result` callback; it does not persist the
+snapshot or change the WorkItem result/status. These callbacks are bounded,
+in-memory, best-effort deliveries, so Syntara must accept missing, duplicate,
+out-of-order, or late snapshots and keep them separate from the terminal result.
+The SDK/contracts dependency pin must move to a release containing the PR
+before workloads can negotiate the new ABI and emit partial results.
+
 Workload images implement `syntara.container.v1alpha1.ContainerService` for
 scripts and other plugin workloads.
 

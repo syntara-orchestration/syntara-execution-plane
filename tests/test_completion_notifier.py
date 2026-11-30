@@ -211,3 +211,134 @@ async def test_run_processes_claimed_items_and_sleeps_when_idle(monkeypatch: pyt
 
     deliver_one.assert_awaited_once_with(service, item)
     assert service.claim_work_items_that_need_completion_notification.await_count == 3
+
+
+async def test_partial_result_queue_preserves_runtime_context(monkeypatch: pytest.MonkeyPatch):
+    """Partial callbacks carry the originating AO context through the in-memory queue."""
+    from uuid import uuid4
+
+    delivery = event_delivery.CompletionNotifier(Settings(EP_COMPLETION_CALLBACK_URL="https://ao.test/v1/commands"))
+    runtime_context = {
+        "execution_id": str(uuid4()),
+        "temporal_activity_id": "script_iter_2",
+    }
+    received = []
+    delivered = asyncio.Event()
+
+    async def capture(body: object) -> None:
+        received.append(body)
+        delivered.set()
+
+    monkeypatch.setattr(delivery, "_deliver_partial_result", capture)
+    runner = asyncio.create_task(delivery.run_partial_results())
+    work_item_id = uuid4()
+    try:
+        delivery.submit_partial_result(
+            loop=asyncio.get_running_loop(),
+            work_item_id=work_item_id,
+            runtime_context=runtime_context,
+            client_id="ao",
+            attempt_generation=2,
+            invocation_id=f"{work_item_id}-2",
+            sequence=5,
+            is_last=False,
+            data={"job_id": 42},
+        )
+        await asyncio.wait_for(delivered.wait(), timeout=1)
+    finally:
+        runner.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await runner
+        await delivery.close()
+
+    assert len(received) == 1
+    assert received[0].command.command_type == "work.execute.partial_result"
+    assert received[0].command.payload == {
+        "work_item_id": str(work_item_id),
+        "runtime_context": runtime_context,
+        "attempt_generation": 2,
+        "invocation_id": f"{work_item_id}-2",
+        "sequence": 5,
+        "is_last": False,
+        "data": {"job_id": 42},
+    }
+
+
+@pytest.mark.parametrize("failure", ["http", "wrong_receipt"])
+async def test_partial_result_delivery_drops_callback_failures(failure: str, monkeypatch: pytest.MonkeyPatch):
+    """Best-effort partial delivery handles network and receipt failures without retrying."""
+    from uuid import uuid4
+
+    import httpx
+
+    from execution_plane_client.commands.control import PartialResult
+
+    delivery = event_delivery.CompletionNotifier(Settings(EP_COMPLETION_CALLBACK_URL="https://ao.test/v1/commands"))
+    callback_client = CallbackHTTPClient(url="https://ao.test/v1/commands")
+    await callback_client.close()
+    post_json = AsyncMock()
+    if failure == "http":
+        message = "callback unavailable"
+        post_json.side_effect = httpx.ConnectError(message)
+    else:
+        wrong_message_id = uuid4()
+        post_json.return_value = MagicMock(
+            raise_for_status=MagicMock(),
+            json=MagicMock(return_value={"received": True, "message_id": str(wrong_message_id)}),
+        )
+    monkeypatch.setattr(callback_client, "post_json", post_json)
+    delivery._client = callback_client
+    work_item_id = uuid4()
+    body = PartialResult(
+        work_item_id=work_item_id,
+        runtime_context={"execution_id": str(uuid4()), "temporal_activity_id": "script_iter_1"},
+        attempt_generation=1,
+        invocation_id=f"{work_item_id}-1",
+        sequence=1,
+        is_last=True,
+        data={"job_id": 7},
+    ).to_message(source_id="ep", destination_id="ao", client_id="ao")
+
+    try:
+        await delivery._deliver_partial_result(body)
+    finally:
+        await delivery.close()
+    post_json.assert_awaited_once()
+
+
+async def test_partial_result_delivery_posts_the_context_and_accepts_its_receipt(monkeypatch: pytest.MonkeyPatch):
+    """Send the queued command envelope and accept only its matching transport receipt."""
+    from uuid import uuid4
+
+    from execution_plane_client.commands.control import PartialResult
+
+    delivery = event_delivery.CompletionNotifier(Settings(EP_COMPLETION_CALLBACK_URL="https://ao.test/v1/commands"))
+    callback_client = CallbackHTTPClient(url="https://ao.test/v1/commands")
+    await callback_client.close()
+    work_item_id = uuid4()
+    runtime_context = {"execution_id": str(uuid4()), "temporal_activity_id": "script_iter_3"}
+    body = PartialResult(
+        work_item_id=work_item_id,
+        runtime_context=runtime_context,
+        attempt_generation=4,
+        invocation_id=f"{work_item_id}-4",
+        sequence=2,
+        is_last=False,
+        data={"job_id": 42},
+    ).to_message(source_id="ep", destination_id="ao", client_id="ao")
+    post_json = AsyncMock(
+        return_value=MagicMock(
+            raise_for_status=MagicMock(),
+            json=MagicMock(return_value={"received": True, "message_id": str(body.message_id)}),
+        )
+    )
+    monkeypatch.setattr(callback_client, "post_json", post_json)
+    delivery._client = callback_client
+
+    try:
+        await delivery._deliver_partial_result(body)
+    finally:
+        await delivery.close()
+
+    post_json.assert_awaited_once_with(body.model_dump(mode="json"))
+    assert body.command.payload["runtime_context"] == runtime_context
