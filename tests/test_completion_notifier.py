@@ -264,6 +264,115 @@ async def test_partial_result_queue_preserves_runtime_context(monkeypatch: pytes
     }
 
 
+@pytest.mark.asyncio
+async def test_partial_result_submission_skips_when_callback_is_unconfigured():
+    from uuid import uuid4
+
+    delivery = event_delivery.CompletionNotifier(Settings())
+    try:
+        delivery.submit_partial_result(
+            loop=asyncio.get_running_loop(),
+            work_item_id=uuid4(),
+            runtime_context={},
+            client_id="ao",
+            attempt_generation=1,
+            invocation_id="invocation-1",
+            sequence=1,
+            is_last=False,
+            data={},
+        )
+        assert delivery._partial_results.empty()
+    finally:
+        await delivery.close()
+
+
+@pytest.mark.asyncio
+async def test_partial_result_submission_drops_when_queue_slots_are_full():
+    import threading
+    from unittest.mock import Mock
+    from uuid import uuid4
+
+    delivery = event_delivery.CompletionNotifier(Settings(EP_COMPLETION_CALLBACK_URL="https://ao.test/commands"))
+    delivery._partial_result_slots = threading.BoundedSemaphore(0)
+    loop = Mock()
+    try:
+        delivery.submit_partial_result(
+            loop=loop,
+            work_item_id=uuid4(),
+            runtime_context={},
+            client_id="ao",
+            attempt_generation=1,
+            invocation_id="invocation-1",
+            sequence=1,
+            is_last=False,
+            data={},
+        )
+        loop.call_soon_threadsafe.assert_not_called()
+        assert delivery._partial_results.empty()
+    finally:
+        await delivery.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", ["closed_loop", "invalid_payload"])
+async def test_partial_result_submission_releases_slot_when_queueing_fails(failure: str):
+    from unittest.mock import Mock
+    from uuid import uuid4
+
+    delivery = event_delivery.CompletionNotifier(Settings(EP_COMPLETION_CALLBACK_URL="https://ao.test/commands"))
+    loop = Mock()
+    data: dict[str, object] = {}
+    if failure == "closed_loop":
+        loop.call_soon_threadsafe.side_effect = RuntimeError("event loop is closed")
+    else:
+        data["unsupported"] = object()
+    try:
+        delivery.submit_partial_result(
+            loop=loop,
+            work_item_id=uuid4(),
+            runtime_context={},
+            client_id="ao",
+            attempt_generation=1,
+            invocation_id="invocation-1",
+            sequence=1,
+            is_last=False,
+            data=data,
+        )
+        assert delivery._partial_result_slots.acquire(blocking=False)
+        delivery._partial_result_slots.release()
+    finally:
+        await delivery.close()
+
+
+@pytest.mark.asyncio
+async def test_partial_result_enqueue_releases_slot_when_async_queue_is_full():
+    import asyncio
+    from uuid import uuid4
+
+    from execution_plane_client.commands.control import PartialResult
+
+    delivery = event_delivery.CompletionNotifier(Settings(EP_COMPLETION_CALLBACK_URL="https://ao.test/commands"))
+    delivery._partial_results = asyncio.Queue(maxsize=1)
+    work_item_id = uuid4()
+    body = PartialResult(
+        work_item_id=work_item_id,
+        attempt_generation=1,
+        invocation_id="invocation-1",
+        sequence=1,
+        is_last=False,
+        data={},
+    ).to_message(source_id="ep", destination_id="ao", client_id="ao")
+    delivery._partial_results.put_nowait(body)
+    assert delivery._partial_result_slots.acquire(blocking=False)
+    try:
+        delivery._enqueue_partial_result(body)
+        assert delivery._partial_results.qsize() == 1
+        assert delivery._partial_result_slots.acquire(blocking=False)
+        delivery._partial_result_slots.release()
+    finally:
+        await delivery.close()
+
+
 @pytest.mark.parametrize("failure", ["http", "wrong_receipt"])
 async def test_partial_result_delivery_drops_callback_failures(failure: str, monkeypatch: pytest.MonkeyPatch):
     """Best-effort partial delivery handles network and receipt failures without retrying."""

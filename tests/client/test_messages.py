@@ -153,6 +153,25 @@ def test_partial_result_preserves_runtime_context_on_the_callback_wire():
     assert parsed.data == command.data
 
 
+@pytest.mark.parametrize(
+    ("data", "message"),
+    [
+        ([], "Partial result data must be an object"),
+        ({f"field_{index}": index for index in range(33)}, "cannot contain more than 32 top-level fields"),
+    ],
+)
+def test_partial_result_rejects_invalid_data_shapes(data, message):
+    with pytest.raises(ValidationError, match=message):
+        control.PartialResult(
+            work_item_id=uuid4(),
+            attempt_generation=1,
+            invocation_id="invocation-1",
+            sequence=1,
+            is_last=False,
+            data=data,
+        )
+
+
 def test_cluster_patch_keeps_explicit_null_and_omits_unchanged_fields():
     message = clusters.ClusterUpdate(resource_id=UUID(RESOURCE_ID), ca_certificate=None).to_message(
         source_id="ao",
