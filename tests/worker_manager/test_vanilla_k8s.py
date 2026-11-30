@@ -375,3 +375,46 @@ def test_partial_result_progress_drops_invalid_metadata(metadata):
     )
 
     notifier.submit_partial_result.assert_not_called()
+
+
+def test_non_partial_progress_keeps_the_operational_log_path():
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from execution_plane.worker_manager.vanilla_k8s.manager import VanillaK8sWorkerManager
+
+    manager = object.__new__(VanillaK8sWorkerManager)
+    manager._log_progress = Mock()
+    context = SimpleNamespace(identity="worker-attempt")
+    frame = {"kind": "progress", "message": "still running"}
+
+    manager._handle_progress(frame, context=context, loop=object())
+
+    manager._log_progress.assert_called_once_with(context.identity, frame)
+
+
+@pytest.mark.parametrize(
+    ("snapshot", "has_notifier"),
+    [
+        (None, True),
+        ({}, False),
+        ({"data": []}, True),
+    ],
+)
+def test_partial_result_progress_drops_malformed_snapshots(snapshot, has_notifier):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from execution_plane.worker_manager.vanilla_k8s.manager import VanillaK8sWorkerManager
+
+    manager = object.__new__(VanillaK8sWorkerManager)
+    notifier = Mock() if has_notifier else None
+    manager._partial_result_notifier = notifier
+    manager._handle_progress(
+        {"kind": "partial_result", "data": snapshot},
+        context=SimpleNamespace(identity="worker-attempt"),
+        loop=object(),
+    )
+
+    if notifier is not None:
+        notifier.submit_partial_result.assert_not_called()
