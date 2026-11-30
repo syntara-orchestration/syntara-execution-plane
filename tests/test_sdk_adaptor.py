@@ -168,6 +168,53 @@ def test_selected_step_must_be_advertised_before_submission():
     assert not error.value.retryable
 
 
+def test_invoke_forwards_sdk_partial_result_progress(monkeypatch: pytest.MonkeyPatch):
+    """Preserve the SDK sequence, final marker, and snapshot in EP's progress frame."""
+    from types import SimpleNamespace
+
+    from execution_plane.worker_manager.vanilla_k8s import sdk_adaptor
+
+    class FakeProgress:
+        def __init__(self, *, state: str, sequence: int, partial_result: object) -> None:
+            self.state = state
+            self.sequence = sequence
+            self.partial_result = partial_result
+
+    partial = SimpleNamespace(is_last=True, data={"job_id": 42, "job_url": "https://aap.example/jobs/42"})
+    event = FakeProgress(state="running", sequence=7, partial_result=partial)
+    terminal = ContainerResult(_DIGEST, output={"job_id": 42})
+    client = Mock()
+    client.health.return_value = ["script.v1"]
+    client.stream.return_value = iter([event, terminal])
+    monkeypatch.setattr(sdk_adaptor, "ContainerProgress", FakeProgress)
+    monkeypatch.setattr(sdk_adaptor, "ContainerClient", lambda _channel: client)
+    frames = []
+
+    result = invoke(
+        Mock(),
+        WorkloadInvocation(step_revision_id="script.v1", inputs={}, timeout_seconds=2),
+        identity="work-1-attempt-3",
+        progress=frames.append,
+        cancelled=Event(),
+        startup=0.2,
+        grace=1,
+        credential_handler=Mock(),
+    )
+
+    assert result == {"kind": "result", "result": terminal}
+    assert frames == [
+        {
+            "kind": "partial_result",
+            "event": "running",
+            "data": {
+                "sequence": 7,
+                "is_last": True,
+                "data": {"job_id": 42, "job_url": "https://aap.example/jobs/42"},
+            },
+        }
+    ]
+
+
 def test_cancellation_before_health_does_not_submit():
     cancelled, submitted = Event(), Event()
     cancelled.set()
