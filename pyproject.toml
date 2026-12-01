@@ -130,4 +130,4 @@ skip_covered = true
 
 [tool.uv.sources]
 execution-plane-client = { path = "src/execution_plane_client", editable = true }
-syntara-plugin-contracts = { git = "https://github.com/syntara-orchestration/syntara-plugin-sdk.git", rev = "4a762a56caff97c510e47d798abec37a5e3644de", subdirectory = "sdks/python/packages/contracts" }
+syntara-plugin-contracts = { git = "https://github.com/syntara-orchestration/syntara-plugin-sdk.git", rev = "cb7051bfe33ef42f1fd3bf468b96ab29062799d5", subdirectory = "sdks/python/packages/contracts" }
