@@ -83,6 +83,5 @@ class ExecutionTarget(SQLModel, table=True):
     created_at: datetime = Field(sa_column=Column(DateTime(timezone=True), nullable=False))
     updated_by: uuid.UUID = Field(nullable=False)
     updated_at: datetime = Field(sa_column=Column(DateTime(timezone=True), nullable=False))
-    last_ran_at: datetime | None = Field(default=None, sa_column=Column(DateTime(timezone=True), nullable=True))
 
     cluster: "Cluster" = Relationship(back_populates="execution_targets")

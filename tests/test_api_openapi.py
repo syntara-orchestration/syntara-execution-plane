@@ -327,3 +327,10 @@ def test_list_parameters_are_documented_once(path) -> None:
     names = [parameter["name"] for parameter in parameters]
 
     assert len(names) == len(set(names))
+
+
+def test_execution_target_contract_excludes_last_ran_at() -> None:
+    spec = create_app().openapi()
+    assert "last_ran_at" not in spec["components"]["schemas"]["ExecutionTargetRead"]["properties"]
+    parameters = spec["paths"]["/v1/execution-targets"]["get"]["parameters"]
+    assert "last_ran_at" not in {parameter["name"] for parameter in parameters}

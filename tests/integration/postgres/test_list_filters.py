@@ -91,6 +91,8 @@ INVALID_REQUESTS = [
     "sort=credential_ref",
     "sort=unknown",
     "sort=last_ran_at",
+    "last_ran_at=2026-01-01T00:00:00Z",
+    "last_ran_at[gte]=2026-01-01T00:00:00Z",
 ]
 
 

@@ -29,7 +29,6 @@ EXECUTION_TARGET_FILTERABLE_FIELDS = [
     "cluster_id",
     "enabled",
     "is_default",
-    "last_ran_at",
     "status_message",
 ]
 
@@ -158,7 +157,6 @@ class ExecutionTargetRead(BaseModel):
     status_message: str | None = Field(default=None, description="Human-readable status message or error details")
     labels: dict[str, str] = Field(description="Key-value labels for the target")
     created_at: datetime = Field(description="Creation timestamp")
-    last_ran_at: datetime | None = Field(default=None, description="Last execution timestamp")
 
 
 class ExecutionTargetListParams(EPListParams):
@@ -174,7 +172,6 @@ class ExecutionTargetListParams(EPListParams):
     is_default: str | None = Field(default=None, description="Filter by is_default")
     status_message: str | None = Field(default=None, description="Filter by status_message")
     created_at: str | None = Field(default=None, description="Filter by created_at")
-    last_ran_at: str | None = Field(default=None, description="Filter by last_ran_at")
 
 
 class ExecutionTargetListResponse(ResourcesResponse[ExecutionTargetRead]):

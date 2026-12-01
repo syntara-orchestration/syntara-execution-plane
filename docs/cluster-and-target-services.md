@@ -101,7 +101,6 @@ exactly one Cluster.
 | `created_at` | Creation timestamp |
 | `updated_by` | Actor or service identity that last changed the row |
 | `updated_at` | Last metadata or lifecycle update timestamp |
-| `last_ran_at` | Last time work ran on the target |
 
 `backend_type` identifies the execution backend used by the target. Supported
 backends include a vanilla Kubernetes API and an OpenShell gateway. In this

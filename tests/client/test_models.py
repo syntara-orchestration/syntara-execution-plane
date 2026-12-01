@@ -64,7 +64,6 @@ def test_execution_target_read_validates_discriminated_placement() -> None:
         "status_message": None,
         "labels": {},
         "created_at": datetime.now(UTC),
-        "last_ran_at": None,
     }
 
     read = ExecutionTargetRead.model_validate(payload)
@@ -91,7 +90,6 @@ def test_execution_target_read_rejects_invalid_placement_selector() -> None:
         "status_message": None,
         "labels": {},
         "created_at": datetime.now(UTC),
-        "last_ran_at": None,
     }
 
     with pytest.raises(ValidationError, match="node_selectors"):

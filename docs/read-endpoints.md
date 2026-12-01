@@ -36,7 +36,6 @@ AO endpoint: `GET /api/execution_plane/v1/execution_targets`
 | `is_default` | bool |
 | `labels` | `{string: string}` |
 | `created_at` | datetime |
-| `last_ran_at` | datetime \| null |
 
 EP also has a `/v1/clusters` endpoint that is not currently proxied through AO.
 Cluster reads include the `is_default` field.
@@ -75,7 +74,7 @@ EP ports `syntara.core.utils.filters.parse_filters` / `apply_filters` and `synta
 | Endpoint | Filterable fields |
 |---|---|
 | `/v1/work-items` | `id`, `status`, `created_at`, `claimed_at`, `completed_at`, `resource_cleanup_status`, `resource_cleanup_error`, and `runtime_context[key]` |
-| `/v1/execution-targets` | All sortable fields above, plus `last_ran_at`, `status_message`, and `labels[key]` |
+| `/v1/execution-targets` | All sortable fields above, plus `status_message` and `labels[key]` |
 | `/v1/clusters` | All sortable fields above, plus `status_message` and `labels[key]` |
 
 | Syntax | Meaning |
