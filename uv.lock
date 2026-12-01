@@ -606,7 +606,7 @@ requires-dist = [
     { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.0.0" },
     { name = "sqlmodel", specifier = ">=0.0.22" },
     { name = "structlog", specifier = ">=24.0.0" },
-    { name = "syntara-plugin-contracts", git = "https://github.com/syntara-orchestration/syntara-plugin-sdk.git?subdirectory=sdks%2Fpython%2Fpackages%2Fcontracts&rev=4a762a56caff97c510e47d798abec37a5e3644de" },
+    { name = "syntara-plugin-contracts", git = "https://github.com/syntara-orchestration/syntara-plugin-sdk.git?subdirectory=sdks%2Fpython%2Fpackages%2Fcontracts&rev=cb7051bfe33ef42f1fd3bf468b96ab29062799d5" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.34.0" },
 ]
 
@@ -1932,7 +1932,7 @@ wheels = [
 [[package]]
 name = "syntara-plugin-contracts"
 version = "0.1.0a7"
-source = { git = "https://github.com/syntara-orchestration/syntara-plugin-sdk.git?subdirectory=sdks%2Fpython%2Fpackages%2Fcontracts&rev=4a762a56caff97c510e47d798abec37a5e3644de#4a762a56caff97c510e47d798abec37a5e3644de" }
+source = { git = "https://github.com/syntara-orchestration/syntara-plugin-sdk.git?subdirectory=sdks%2Fpython%2Fpackages%2Fcontracts&rev=cb7051bfe33ef42f1fd3bf468b96ab29062799d5#cb7051bfe33ef42f1fd3bf468b96ab29062799d5" }
 dependencies = [
     { name = "grpcio" },
     { name = "jsonschema" },
