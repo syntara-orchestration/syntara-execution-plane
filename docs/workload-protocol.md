@@ -90,7 +90,9 @@ after Execute may have been submitted never cause automatic replay. A lost
 terminal outcome requires reconciliation. Results are persisted before cleanup.
 
 Workload images implement `syntara.container.v1alpha1.ContainerService` for
-scripts and other plugin workloads.
+scripts and other plugin workloads. SDK `0.1.0a8` requires the runtime ABI
+`syntara.container/v1alpha2` in the health handshake; the protobuf service
+path remains at `v1alpha1`. Workload images must use a compatible SDK release.
 
 ## Test workload
 
