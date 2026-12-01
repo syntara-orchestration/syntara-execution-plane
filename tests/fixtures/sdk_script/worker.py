@@ -27,7 +27,7 @@ from dataclasses import replace
 from typing import Any
 
 import grpc
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 from syntara_plugin.contracts import canonical_json_bytes
 from syntara_plugin.runtime import (
     ActionStep,
@@ -59,6 +59,8 @@ _PERF_TIMINGS_PREFIX = "EP_PERF_TIMINGS="
 class ScriptInput(BaseModel):
     """Validated inputs for the SDK-backed script fixture."""
 
+    model_config = ConfigDict(json_schema_extra={"$schema": "https://json-schema.org/draft/2020-12/schema"})
+
     language: str
     code: str
     environment: dict[str, str] = {}
@@ -67,6 +69,8 @@ class ScriptInput(BaseModel):
 
 class ScriptOutput(BaseModel):
     """AO-compatible output from the SDK-backed script fixture."""
+
+    model_config = ConfigDict(json_schema_extra={"$schema": "https://json-schema.org/draft/2020-12/schema"})
 
     return_code: int
     stdout: str
@@ -192,7 +196,10 @@ def _credential_targets() -> list[dict[str, object]]:
                 "id": _INTEGRATION_ID,
                 "endpointKinds": ["https"],
                 "credentialTypes": [CREDENTIAL_RECIPE_ID],
-                "configuration": {"kind": "inline", "value": {}},
+                "configuration": {
+                    "kind": "inline",
+                    "value": {"$schema": "https://json-schema.org/draft/2020-12/schema"},
+                },
             },
         },
         {
@@ -206,7 +213,10 @@ def _credential_targets() -> list[dict[str, object]]:
             "spec": {
                 "id": CREDENTIAL_RECIPE_ID,
                 "integrationType": _INTEGRATION_ID,
-                "credentialSchema": {"kind": "inline", "value": {"type": "object"}},
+                "credentialSchema": {
+                    "kind": "inline",
+                    "value": {"$schema": "https://json-schema.org/draft/2020-12/schema", "type": "object"},
+                },
                 "secretFields": ["bearer_token"],
                 "issuance": {"kind": "static-bearer.v1"},
             },
@@ -231,7 +241,7 @@ def execute(invocation: ContainerInvocation) -> ContainerResult:
         status_code=1,
         status_message="failed",
         error_result={
-            "code": "SCRIPT_FAILED",
+            "code": "BUSINESS_RULE_FAILED",
             "message": "Script returned nonzero status",
             "retryable": False,
             "category": "business",

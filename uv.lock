@@ -606,7 +606,7 @@ requires-dist = [
     { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.0.0" },
     { name = "sqlmodel", specifier = ">=0.0.22" },
     { name = "structlog", specifier = ">=24.0.0" },
-    { name = "syntara-plugin-contracts", specifier = "==0.1.0a6" },
+    { name = "syntara-plugin-contracts", specifier = "==0.1.0a7" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.34.0" },
 ]
 
@@ -1931,19 +1931,20 @@ wheels = [
 
 [[package]]
 name = "syntara-plugin-contracts"
-version = "0.1.0a6"
+version = "0.1.0a7"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "grpcio" },
     { name = "jsonschema" },
+    { name = "opentelemetry-api" },
     { name = "protobuf" },
     { name = "pydantic" },
     { name = "pyyaml" },
     { name = "referencing" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/e1/3b/e1b9880d6c46ae2374686d4fe82ed78beb135cd04ab721ced0e0ac944747/syntara_plugin_contracts-0.1.0a6.tar.gz", hash = "sha256:0f3b84e22cc8ec03fa1b59b353fcef268f93df8f88af119593732e0ccced8c9f", size = 114825, upload-time = "2026-11-17T22:04:07.031Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/12/3f/b22e8143109010dca956fd900e3a83cfb06b61fe70b5d3720cee0dda86de/syntara_plugin_contracts-0.1.0a7.tar.gz", hash = "sha256:918d0432e3441a02d8341498b6e59cb7d2d705174cd77777e969a628d40756f4", size = 140026, upload-time = "2026-11-30T14:45:53.427Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/dd/34/cde0e62ae0ce063891f661c18ce2b605e8a528648f43d07a09b934eb65d7/syntara_plugin_contracts-0.1.0a6-py3-none-any.whl", hash = "sha256:95d49c6d328227948e58189b8420da2bf4ae75010bf024cd7ebaf0969813805b", size = 161827, upload-time = "2026-11-17T22:04:05.749Z" },
+    { url = "https://files.pythonhosted.org/packages/97/44/f2621cb8c8dadab820113ff3900eb83858034227053c90c7800b298a4c5e/syntara_plugin_contracts-0.1.0a7-py3-none-any.whl", hash = "sha256:b6ecc07c12f0b419a3b357a04aeeaaed6ef5bf77cfdfb95217cfe89fc3c27cbe", size = 189883, upload-time = "2026-11-30T14:45:52.101Z" },
 ]
 
 [[package]]
