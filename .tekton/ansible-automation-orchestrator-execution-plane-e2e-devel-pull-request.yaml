@@ -60,7 +60,7 @@ spec:
       - name: name
         value: ep-api-tests
       - name: bundle
-        value: quay.io/aap-ci/tekton-catalog/pipeline/test/ep-api-tests:0.1
+        value: quay.io/aap-ci/tekton-catalog/pipeline/test/ep-api-tests:0.1@sha256:bdc4b79c1f29f14808795a3dfa76a99303bb6089ea56a8f129a9ccd3bc7c1b46
       - name: kind
         value: pipeline
       - name: secret
