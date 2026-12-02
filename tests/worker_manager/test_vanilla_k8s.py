@@ -31,6 +31,7 @@ from tests.worker_manager.factories import (
 async def test_cleanup_progress_preserves_transport_outcome(
     monkeypatch: pytest.MonkeyPatch, event: str, *, transport_failed: bool
 ) -> None:
+    monkeypatch.setenv("EP_RUNTIME_TLS_FS_GROUPS", '{"execution":12345}')
     settings = Settings()
     async with vanilla_k8s_credential_resolvers(settings) as (cluster_resolver, workload_resolver):
         resources = vanilla_k8s_resources()
@@ -45,7 +46,13 @@ async def test_cleanup_progress_preserves_transport_outcome(
         result = {"kind": "result"}
         cleanup = Mock()
 
-        def run_job(*, progress: Callable[[dict[str, Any]], None], **_kwargs: object) -> dict[str, Any]:
+        def run_job(
+            *,
+            progress: Callable[[dict[str, Any]], None],
+            runtime_tls_fs_group: int,
+            **_kwargs: object,
+        ) -> dict[str, Any]:
+            assert runtime_tls_fs_group == 12345
             try:
                 if transport_failed:
                     raise original_error

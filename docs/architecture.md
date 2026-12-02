@@ -137,7 +137,7 @@ flowchart LR
     EP -- "HTTPS + deployment-configured mTLS<br/>credential.resolve / credential.resolve.workload / work.execute.completed" --> AO
     EP -- "TLS + database credentials<br/>encrypted work payloads" --> DB
     EP -- "HTTPS + bearer token<br/>Job, Pod, NetworkPolicy, port-forward" --> Kube
-    EP -- "gRPC over Kubernetes API port-forward<br/>Health / Execute / Cancel" --> Workload
+    EP -- "mTLS gRPC over Kubernetes API port-forward<br/>Health / Execute / Cancel" --> Workload
     Kube -- "Job and Pod lifecycle" --> Workload
 ```
 
@@ -175,8 +175,10 @@ sequenceDiagram
     EP->>EP: claim work and resolve eligible target
     EP->>AO: credential.resolve callback
     AO-->>EP: short-lived cluster credential
+    EP->>EP: issue attempt-scoped server and client certificates
     EP->>Kube: install per-attempt NetworkPolicy
     EP->>Kube: create one-attempt workload Job
+    EP->>Kube: create its owner-linked runtime TLS Secret
     Kube-->>EP: Job and worker Pod ready
     EP->>Kube: open API port-forward
     EP->>Workload: gRPC Health
@@ -325,6 +327,7 @@ stateDiagram-v2
 | EP → AO callbacks | HTTPS with deployment-configured mTLS, typed command envelopes, receipt correlation, bounded retries. |
 | EP → PostgreSQL | TLS with configurable verification and optional client certificates, service-owned database credentials, AES-GCM encryption of work payloads. |
 | EP → Kubernetes | TLS with optional custom CA, bearer token from a short-lived resolved credential, no credential persistence, sanitized API errors. |
+| EP ↔ workload | Per-attempt mTLS over the Kubernetes API port-forward. The workload Secret contains only its server certificate/key and the client CA; EP retains the client key in memory. The Secret is Job-owned and the projected key is group-readable only. |
 | Workload isolation | No service-account token in the workload Pod, non-root execution, read-only root filesystem, dropped Linux capabilities, RuntimeDefault seccomp, bounded CPU and memory, memory-backed temporary storage, one completion, no Job backoff, active deadline, TTL cleanup backstop. |
 | Workload network | Per-attempt NetworkPolicy, ingress denied, DNS permitted, operator-configured egress allow and deny ranges. |
 | Workload ABI | Pinned plugin SDK contract, Health/Execute/Cancel semantics, one invocation per execution attempt, progress and terminal events on a bounded gRPC stream. |

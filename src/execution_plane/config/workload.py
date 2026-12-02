@@ -3,9 +3,15 @@
 from __future__ import annotations
 
 import ipaddress
+import re
+from typing import Annotated
 
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings
+
+_KUBERNETES_NAMESPACE = re.compile(r"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$")
+_MAX_KUBERNETES_NAMESPACE_LENGTH = 63
+_RuntimeTlsFsGroup = Annotated[int, Field(ge=1, le=2_147_483_647)]
 
 
 class NodeLifecycleSettings(BaseSettings):
@@ -13,6 +19,30 @@ class NodeLifecycleSettings(BaseSettings):
 
     node_startup_seconds: int = Field(default=120, validation_alias="EP_NODE_STARTUP_SECONDS", ge=1)
     node_grace_seconds: int = Field(default=30, validation_alias="EP_NODE_GRACE_SECONDS", ge=1)
+    runtime_tls_fs_group: int = Field(
+        default=65532,
+        validation_alias="EP_RUNTIME_TLS_FS_GROUP",
+        ge=1,
+        le=2_147_483_647,
+    )
+    runtime_tls_fs_groups: dict[str, _RuntimeTlsFsGroup] = Field(
+        default_factory=dict,
+        validation_alias="EP_RUNTIME_TLS_FS_GROUPS",
+    )
+
+    @field_validator("runtime_tls_fs_groups")
+    @classmethod
+    def validate_runtime_tls_fs_group_namespaces(cls, values: dict[str, int]) -> dict[str, int]:
+        """Require namespace keys to use Kubernetes namespace syntax."""
+        for namespace in values:
+            if len(namespace) > _MAX_KUBERNETES_NAMESPACE_LENGTH or not _KUBERNETES_NAMESPACE.fullmatch(namespace):
+                message = "EP_RUNTIME_TLS_FS_GROUPS keys must be Kubernetes namespaces"
+                raise ValueError(message)
+        return values
+
+    def runtime_tls_fs_group_for_namespace(self, namespace: str) -> int:
+        """Select a namespace override, falling back to the worker-wide value."""
+        return self.runtime_tls_fs_groups.get(namespace, self.runtime_tls_fs_group)
 
 
 class WorkloadEgressSettings(BaseSettings):

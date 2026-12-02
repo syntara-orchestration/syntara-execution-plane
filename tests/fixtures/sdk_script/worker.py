@@ -24,6 +24,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from dataclasses import replace
+from pathlib import Path
 from typing import Any
 
 import grpc
@@ -36,6 +37,7 @@ from syntara_plugin.runtime import (
     ExecutionContext,
     InstalledStepManifest,
     StepBinding,
+    StepBindings,
     StepDescriptor,
     StepRegistry,
     add_container_runtime_service,
@@ -48,6 +50,7 @@ _INTEGRATION_ID = "syntara.e2e.script"
 CREDENTIAL_RECIPE_ID = "syntara.e2e.bearer-token"
 _USE_CREDENTIAL_ENV = "EP_E2E_USE_CREDENTIAL"
 _CREDENTIAL_DIGEST_PREFIX = "EP_E2E_CREDENTIAL_SHA256="
+_JSON_SCHEMA_DIALECT = "https://json-schema.org/draft/2020-12/schema"
 
 # Set in main() after the gRPC server is listening; read from execute().
 _server_listening_mono: float | None = None
@@ -168,14 +171,22 @@ def script_binding() -> StepBinding:
             "spec": {
                 "integrationType": _INTEGRATION_ID,
                 "runtime": {"kind": "custom-runner", "entryPoint": f"{__name__}:ScriptStep"},
-                "input": {"kind": "inline", "value": ScriptInput.model_json_schema()},
-                "output": {"kind": "inline", "value": ScriptOutput.model_json_schema()},
+                "input": {"kind": "inline", "value": _with_schema(ScriptInput.model_json_schema())},
+                "output": {"kind": "inline", "value": _with_schema(ScriptOutput.model_json_schema())},
             },
         },
         {},
         credential_targets=_credential_targets(),
     )
     return StepBinding(StepDescriptor.for_installed_step(step, installed_step), step)
+
+
+def script_bindings() -> StepBindings:
+    """Expose the fixture binding through the SDK runtime bootstrap factory."""
+    binding = script_binding()
+    bindings = StepBindings()
+    bindings.bind(binding.descriptor, binding.step)
+    return bindings
 
 
 def _credential_targets() -> list[dict[str, object]]:
@@ -192,7 +203,10 @@ def _credential_targets() -> list[dict[str, object]]:
                 "id": _INTEGRATION_ID,
                 "endpointKinds": ["https"],
                 "credentialTypes": [CREDENTIAL_RECIPE_ID],
-                "configuration": {"kind": "inline", "value": {}},
+                "configuration": {
+                    "kind": "inline",
+                    "value": _with_schema({"type": "object", "additionalProperties": False}),
+                },
             },
         },
         {
@@ -206,12 +220,20 @@ def _credential_targets() -> list[dict[str, object]]:
             "spec": {
                 "id": CREDENTIAL_RECIPE_ID,
                 "integrationType": _INTEGRATION_ID,
-                "credentialSchema": {"kind": "inline", "value": {"type": "object"}},
+                "credentialSchema": {
+                    "kind": "inline",
+                    "value": _with_schema({"type": "object"}),
+                },
                 "secretFields": ["bearer_token"],
                 "issuance": {"kind": "static-bearer.v1"},
             },
         },
     ]
+
+
+def _with_schema(schema: dict[str, Any]) -> dict[str, Any]:
+    """Declare the JSON Schema dialect for SDK-validated inline schemas."""
+    return {"$schema": _JSON_SCHEMA_DIALECT, **schema}
 
 
 def execute(invocation: ContainerInvocation) -> ContainerResult:
@@ -231,7 +253,7 @@ def execute(invocation: ContainerInvocation) -> ContainerResult:
         status_code=1,
         status_message="failed",
         error_result={
-            "code": "SCRIPT_FAILED",
+            "code": "BUSINESS_RULE_FAILED",
             "message": "Script returned nonzero status",
             "retryable": False,
             "category": "business",
@@ -240,13 +262,27 @@ def execute(invocation: ContainerInvocation) -> ContainerResult:
     )
 
 
+def _runtime_tls_credentials() -> grpc.ServerCredentials:
+    """Build the fixture runtime's mTLS listener from EP-mounted files."""
+    certificate = Path(os.environ["SYNTARA_RUNTIME_GRPC_TLS_CERT"]).read_bytes()
+    private_key = Path(os.environ["SYNTARA_RUNTIME_GRPC_TLS_KEY"]).read_bytes()
+    client_ca = Path(os.environ["SYNTARA_RUNTIME_GRPC_TLS_CLIENT_CA"]).read_bytes()
+    return grpc.ssl_server_credentials(
+        [(private_key, certificate)],
+        root_certificates=client_ca,
+        require_client_auth=True,
+    )
+
+
 def main() -> None:
-    """Serve the same SDK service consumed by the EP worker."""
+    """Serve the SDK service consumed by EP over mutually authenticated gRPC."""
     global _server_listening_mono  # noqa: PLW0603 — stamped once for execute() readers
     with ThreadPoolExecutor(max_workers=4) as pool:
         server = grpc.server(pool)
         add_container_runtime_service(server, StepRegistry({_STEP_REVISION_ID: execute}))
-        server.add_insecure_port("[::]:50051")
+        if not server.add_secure_port("[::]:50051", _runtime_tls_credentials()):
+            message = "could not bind the SDK fixture's TLS gRPC listener"
+            raise RuntimeError(message)
         server.start()
         _server_listening_mono = time.monotonic()
         server.wait_for_termination()

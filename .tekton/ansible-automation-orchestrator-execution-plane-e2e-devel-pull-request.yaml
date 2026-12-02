@@ -20,7 +20,7 @@ metadata:
     build.appstudio.redhat.com/pull_request_number: "{{pull_request_number}}"
     build.appstudio.redhat.com/target_branch: "{{target_branch}}"
     pipelinesascode.tekton.dev/cancel-in-progress: "true"
-    pipelinesascode.tekton.dev/max-keep-runs: "2"
+    pipelinesascode.tekton.dev/max-keep-runs: "5"
     pipelinesascode.tekton.dev/on-cel-expression: >-
       event == "pull_request" && target_branch == "devel"
   creationTimestamp: null
@@ -54,6 +54,10 @@ spec:
       value: https://github.com/automation-nexus/automation-orchestrator-operator.git
     - name: ao-operator-revision
       value: feat/ANSTRAT-1803
+    - name: step-types-git-url
+      value: https://github.com/syntara-orchestration/syntara-step-types.git
+    - name: step-types-revision
+      value: 1ec0ad3beb4038241117352ba4693baf285274e6
   pipelineRef:
     resolver: bundles
     params:

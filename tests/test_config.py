@@ -7,6 +7,7 @@ from pydantic_settings import BaseSettings
 from execution_plane.config import settings as settings_module
 from execution_plane.config.database import DatabaseSettings, to_asyncpg_url
 from execution_plane.config.settings import Settings
+from execution_plane.config.workload import NodeLifecycleSettings
 
 
 def test_to_asyncpg_url_normalizes_postgresql_driver_variants() -> None:
@@ -34,6 +35,7 @@ def test_ep_settings_has_cold_start_and_network_defaults() -> None:
     settings = Settings()  # type: ignore[call-arg]
     assert settings.node_startup_seconds == 120
     assert settings.node_grace_seconds == 30
+    assert settings.runtime_tls_fs_groups == {}
     assert settings.api_graceful_shutdown_seconds == 20
     assert settings.workload_allowed_egress_cidrs == []
     assert settings.resource_monitor_interval_seconds == 30.0
@@ -41,6 +43,25 @@ def test_ep_settings_has_cold_start_and_network_defaults() -> None:
     assert settings.resource_monitor_failure_threshold == 3
     assert settings.resource_monitor_success_threshold == 2
     assert settings.db_ssl_mode == "prefer"
+
+
+def test_runtime_tls_fs_group_can_be_overridden_per_namespace(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("EP_RUNTIME_TLS_FS_GROUP", "65532")
+    monkeypatch.setenv(
+        "EP_RUNTIME_TLS_FS_GROUPS",
+        '{"ep-fsgroup-check-a":1000680000,"ep-fsgroup-check-b":1000700000}',
+    )
+    settings = NodeLifecycleSettings()
+
+    assert settings.runtime_tls_fs_group_for_namespace("ep-fsgroup-check-a") == 1000680000
+    assert settings.runtime_tls_fs_group_for_namespace("ep-fsgroup-check-b") == 1000700000
+    assert settings.runtime_tls_fs_group_for_namespace("other") == 65532
+
+
+def test_runtime_tls_fs_group_rejects_invalid_namespace_names(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("EP_RUNTIME_TLS_FS_GROUPS", '{"Invalid_Namespace":12345}')
+    with pytest.raises(ValidationError, match="EP_RUNTIME_TLS_FS_GROUPS keys must be Kubernetes namespaces"):
+        NodeLifecycleSettings()
 
 
 def test_resource_monitor_timeout_must_be_shorter_than_interval(monkeypatch: pytest.MonkeyPatch) -> None:

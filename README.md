@@ -122,9 +122,20 @@ Per-integration Kubernetes API trust roots are stored encrypted in EP.
 
 The target-cluster service account needs `create/get/delete` on Jobs, `list` on
 Pods, `get` on `pods/portforward`, and `create/get/list/patch/delete` on
-NetworkPolicies, plus cluster-scoped `get` on Namespaces for the Resource
-Monitor. It does not need workload Secret, Pod-log, or Pod-exec permissions.
+NetworkPolicies, `create/delete` on Secrets, plus cluster-scoped `get` on
+Namespaces for the Resource Monitor. EP creates an immutable, per-attempt TLS
+Secret containing only the workload server certificate/key and client CA; the
+Secret is owned by the Job and removed during cleanup. EP's client key remains
+in worker memory. The target-cluster administrator is responsible for enabling
+and verifying encryption at rest for Kubernetes Secret data in etcd; EP does not
+configure or verify this cluster setting. Enabling Secret encryption at rest is
+strongly recommended ([Kubernetes guidance](https://kubernetes.io/docs/tasks/administer-cluster/encrypt-data/)).
 That Role is `deploy/kubernetes/execution-target/rbac.yaml`.
+The workload TLS key is mounted group-readable only. `EP_RUNTIME_TLS_FS_GROUP`
+sets the fallback pod `fsGroup` (default `65532`). For namespaces with different
+allowed group ranges, set `EP_RUNTIME_TLS_FS_GROUPS` to a JSON object mapping
+namespace names to allowed GIDs, either in the worker environment or the
+`execution-plane-config` ConfigMap.
 `EP_WORKLOAD_ALLOWED_EGRESS_CIDRS` is an operator-reviewed JSON list of
 destinations the workload may reach; without it, workloads can resolve DNS but
 have no general egress. If a whole IP family is allowed, also set

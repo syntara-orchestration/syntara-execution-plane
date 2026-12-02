@@ -1,10 +1,17 @@
 """Contract checks for the cold-start Job and its workload network policy."""
 
+import base64
+
 import pytest
 from syntara_plugin.runtime import ContainerResult
 
 from execution_plane.worker_manager.vanilla_k8s.manager import NodeExecutionError, _map_result
-from execution_plane.worker_manager.vanilla_k8s.transport import job_body, network_policy_body
+from execution_plane.worker_manager.vanilla_k8s.runtime_tls import RuntimeTlsMaterial
+from execution_plane.worker_manager.vanilla_k8s.transport import (
+    _runtime_tls_secret_body,
+    job_body,
+    network_policy_body,
+)
 from execution_plane_client.commands.work import WorkloadInvocation
 
 
@@ -36,6 +43,86 @@ def test_job_body_is_a_single_attempt_worker_allocation() -> None:
     assert pod_spec["automountServiceAccountToken"] is False
     assert pod_spec["activeDeadlineSeconds"] == 165
     assert pod_spec["containers"][0]["image"] == "registry.example/node@sha256:abc"
+
+
+def test_job_body_mounts_runtime_tls_secret_for_the_workload() -> None:
+    job = job_body(
+        "syntara-node-attempt",
+        "work-item-id",
+        "work-item-id-2",
+        "registry.example/node@sha256:abc",
+        _invocation(),
+        startup=90,
+        grace=15,
+        runtime_tls_secret="syntara-runtime-tls-attempt",  # noqa: S106 - resource name, not credential
+        runtime_tls_fs_group=12345,
+    )
+
+    pod_spec = job["spec"]["template"]["spec"]
+    assert pod_spec["securityContext"]["fsGroup"] == 12345
+    assert pod_spec["volumes"][-1] == {
+        "name": "runtime-tls",
+        "secret": {
+            "secretName": "syntara-runtime-tls-attempt",
+            "defaultMode": 0o440,
+            "items": [
+                {"key": "server.crt", "path": "server.crt"},
+                {"key": "server.key", "path": "server.key"},
+                {"key": "client-ca.crt", "path": "client-ca.crt"},
+            ],
+        },
+    }
+    container = pod_spec["containers"][0]
+    assert container["volumeMounts"][-1] == {
+        "name": "runtime-tls",
+        "mountPath": "/run/secrets/runtime-grpc",
+        "readOnly": True,
+    }
+    assert container["env"] == [
+        {"name": "SYNTARA_RUNTIME_GRPC_TLS_CERT", "value": "/run/secrets/runtime-grpc/server.crt"},
+        {"name": "SYNTARA_RUNTIME_GRPC_TLS_KEY", "value": "/run/secrets/runtime-grpc/server.key"},
+        {
+            "name": "SYNTARA_RUNTIME_GRPC_TLS_CLIENT_CA",
+            "value": "/run/secrets/runtime-grpc/client-ca.crt",
+        },
+    ]
+
+
+def test_runtime_tls_secret_is_immutable_and_owned_by_its_job() -> None:
+    material = RuntimeTlsMaterial(
+        ca_certificate=b"ca-certificate",
+        server_certificate=b"server-certificate",
+        server_private_key=b"server-private-key",
+        client_certificate=b"client-certificate",
+        client_private_key=b"client-private-key",
+    )
+
+    secret = _runtime_tls_secret_body(
+        "syntara-runtime-tls-attempt",
+        identity="work-item-id",
+        attempt_id="attempt-id",
+        job_name="syntara-node-attempt",
+        job_uid="job-uid",
+        material=material,
+    )
+
+    assert secret["immutable"] is True
+    assert secret["type"] == "Opaque"
+    assert secret["metadata"]["ownerReferences"] == [
+        {
+            "apiVersion": "batch/v1",
+            "kind": "Job",
+            "name": "syntara-node-attempt",
+            "uid": "job-uid",
+            "controller": False,
+            "blockOwnerDeletion": False,
+        }
+    ]
+    data = secret["data"]
+    assert set(data) == {"server.crt", "server.key", "client-ca.crt"}
+    assert base64.b64decode(data["server.crt"]) == material.server_certificate
+    assert base64.b64decode(data["server.key"]) == material.server_private_key
+    assert base64.b64decode(data["client-ca.crt"]) == material.ca_certificate
 
 
 def test_network_policy_allows_dns_and_excludes_forbidden_workload_ranges() -> None:
@@ -92,7 +179,7 @@ def test_node_result_preserves_partial_output_on_failure() -> None:
             status_code=2,
             status_message="failed",
             error_result={
-                "code": "SCRIPT_EXECUTION_ERROR",
+                "code": "BUSINESS_RULE_FAILED",
                 "message": "node exited with failure",
                 "retryable": True,
                 "category": "business",
@@ -104,7 +191,7 @@ def test_node_result_preserves_partial_output_on_failure() -> None:
 
     with pytest.raises(NodeExecutionError) as exc_info:
         _map_result(frame, {"stdout": "${result.stdout}", "exit_code": "${result.exit_code}"})
-    assert exc_info.value.error_type == "SCRIPT_EXECUTION_ERROR"
+    assert exc_info.value.error_type == "BUSINESS_RULE_FAILED"
     assert exc_info.value.output == {"stdout": "partial", "exit_code": 2}
     assert exc_info.value.details["status_code"] == 2
     assert exc_info.value.details["retryable"] is True
@@ -134,7 +221,7 @@ async def test_sdk_result_is_persisted_before_transport_cleanup(monkeypatch, sta
             output={"stdout": "partial"},
             status_code=status_code,
             error_result={
-                "code": "SCRIPT_FAILED",
+                "code": "BUSINESS_RULE_FAILED",
                 "message": "Script failed",
                 "retryable": False,
                 "category": "business",
