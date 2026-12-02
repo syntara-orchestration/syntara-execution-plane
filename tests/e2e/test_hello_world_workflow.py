@@ -36,7 +36,7 @@ def _hello_world_definition(name: str, marker: str, *, credential_ref: str | Non
         ]
     return {
         "name": name,
-        "schema_version": "2.0.0",
+        "schema_version": "2.1.0",
         "triggers": [{"id": "trigger", "type": "manual_trigger", "parameters": {}}],
         "nodes": [
             {
