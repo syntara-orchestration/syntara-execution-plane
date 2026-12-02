@@ -120,7 +120,9 @@ The SDK/contracts dependency pin must move to a release containing the PR
 before workloads can negotiate the new ABI and emit partial results.
 
 Workload images implement `syntara.container.v1alpha1.ContainerService` for
-scripts and other plugin workloads.
+scripts and other plugin workloads. SDK `0.1.0a8` requires the runtime ABI
+`syntara.container/v1alpha2` in the health handshake; the protobuf service
+path remains at `v1alpha1`. Workload images must use a compatible SDK release.
 
 ## Test workload
 

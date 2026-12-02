@@ -1,9 +1,7 @@
 FROM docker.io/library/python:3.12-slim
 
-# Use the exact contracts source pinned by EP until the matching prerelease is published.
-RUN apt-get update && apt-get install -y --no-install-recommends git \
-    && rm -rf /var/lib/apt/lists/*
-RUN pip install --no-cache-dir "syntara-plugin-contracts @ git+https://github.com/syntara-orchestration/syntara-plugin-sdk.git@cb7051bfe33ef42f1fd3bf468b96ab29062799d5#subdirectory=sdks/python/packages/contracts"
+# Use the same published contracts release as EP.
+RUN pip install --no-cache-dir "syntara-plugin-contracts==0.1.0a8"
 
 COPY worker.py /opt/sdk-test-worker.py
 USER 1001
