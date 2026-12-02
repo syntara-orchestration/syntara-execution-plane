@@ -22,7 +22,7 @@ class ResolvedExecutionBinding(WireModel):
     step_identity: StepIdentity
     runtime_kind: Literal["custom-runner"]
     entry_point: Annotated[StrictStr, Field(min_length=1, max_length=512)]
-    abi: Literal["syntara.container/v1alpha1"]
+    abi: Literal["syntara.container/v1alpha2"]
     schema_digests: dict[SchemaDigestName, SchemaDigest] = Field(min_length=2, max_length=3)
 
     @model_validator(mode="after")
