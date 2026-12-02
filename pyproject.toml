@@ -1,10 +1,10 @@
 [build-system]
-requires = ["hatchling"]
+requires = ["hatchling", "hatch-vcs"]
 build-backend = "hatchling.build"
 
 [project]
 name = "execution-plane"
-version = "0.1.0"
+dynamic = ["version"]
 description = "Execution Plane worker and cluster management for Syntara"
 readme = "README.md"
 license = "Apache-2.0"
@@ -31,6 +31,21 @@ dependencies = [
     "syntara-plugin-contracts==0.1.0a6",
     "uvicorn[standard]>=0.34.0",
 ]
+
+# Version comes from the repository git tags (vX.Y.Z) via hatch-vcs, the same
+# source the client package uses, so both published distributions always match
+# the tag they were cut from. Commits past a tag build as
+# X.Y.(Z+1).devN+g<sha>; PyPI publishes only from exact tags (the release
+# workflow guards on a refs/tags/ ref).
+# fallback_version covers source trees without git metadata: the Konflux image
+# builds stage the checkout without .git, and the EP image's uv sync builds this
+# package in-container from that tree. 0.0.0 is a build-internal placeholder.
+[tool.hatch.version]
+source = "vcs"
+raw-options = { search_parent_directories = true, fallback_version = "0.0.0" }
+
+[tool.hatch.build.hooks.vcs]
+version-file = "src/execution_plane/_version.py"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/execution_plane"]
@@ -77,7 +92,7 @@ markers = [
 [tool.ruff]
 target-version = "py312"
 line-length = 120
-extend-exclude = ["src/execution_plane_client/_version.py"]
+extend-exclude = ["src/execution_plane/_version.py", "src/execution_plane_client/_version.py"]
 
 [tool.ruff.lint]
 select = ["ALL"]
@@ -107,7 +122,7 @@ mypy_path = "src"
 source = ["src", "tools"]
 branch = true
 relative_files = true
-omit = ["src/execution_plane_client/_version.py"]
+omit = ["src/execution_plane/_version.py", "src/execution_plane_client/_version.py"]
 
 [tool.coverage.report]
 show_missing = true

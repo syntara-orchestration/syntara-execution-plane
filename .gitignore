@@ -6,6 +6,7 @@ __pycache__/
 *.py[cod]
 build/
 dist/
+dist-service/
 *.egg-info/
 coverage.xml
 .coverage
@@ -27,6 +28,7 @@ requirements.txt.bak
 docs/superpowers/
 
 # hatch-vcs generated
+src/execution_plane/_version.py
 src/execution_plane_client/_version.py
 
 # JetBrains IDE
