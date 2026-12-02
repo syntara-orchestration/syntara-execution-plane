@@ -164,6 +164,7 @@ def test_run_job_provisions_tls_secret_and_uses_mutual_tls(monkeypatch) -> None:
     secret = created_secret["body"]
     assert secret["metadata"]["name"] == secret_name
     assert secret["metadata"]["ownerReferences"][0]["uid"] == "job-uid"
+    assert set(secret["data"]) == {"server.crt", "server.key", "client-ca.crt"}
     assert secret["data"]["server.crt"] == base64.b64encode(material.server_certificate).decode()
     assert secret["data"]["server.key"] == base64.b64encode(material.server_private_key).decode()
     assert secret["data"]["client-ca.crt"] == base64.b64encode(material.ca_certificate).decode()

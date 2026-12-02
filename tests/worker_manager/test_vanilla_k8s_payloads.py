@@ -119,6 +119,7 @@ def test_runtime_tls_secret_is_immutable_and_owned_by_its_job() -> None:
         }
     ]
     data = secret["data"]
+    assert set(data) == {"server.crt", "server.key", "client-ca.crt"}
     assert base64.b64decode(data["server.crt"]) == material.server_certificate
     assert base64.b64decode(data["server.key"]) == material.server_private_key
     assert base64.b64decode(data["client-ca.crt"]) == material.ca_certificate
