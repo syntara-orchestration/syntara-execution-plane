@@ -47,7 +47,59 @@ jobs:
       - name: Publish package distributions to PyPI
         # Tag pushes only: a manual dispatch on a branch derives a dev version
         # (X.Y.(Z+1).devN+g<sha>) and must never reach the registry.
+        if: starts-with(github.ref, 'refs/tags/')
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+
+  publish-service:
+    name: Publish execution-plane to PyPI
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/p/execution-plane/
+    permissions:
+      id-token: write  # mandatory for trusted publishing
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Same reasoning as the client job: hatch-vcs derives both package
+          # versions from the repository tags, which needs full history *and*
+          # tags on a branch ref.
+          fetch-depth: 0
+          fetch-tags: true
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          enable-cache: true
+          prune-cache: true
+
+      - name: Build the service distribution
+        # The project root is the execution-plane package; --out-dir keeps the
+        # artifacts out of the client's dist/ and at the repository root for
+        # the publish action.
+        run: uv build --out-dir dist-service .
+
+      - name: Fail when the built version is not the tag
+        # A dev version (X.Y.(Z+1).devN+g<sha>) means the checkout is not the
+        # tagged commit -- publishing it would burn the release.
+        if: starts-with(github.ref, 'refs/tags/')
+        run: |
+          set -euo pipefail
+          expected="${GITHUB_REF_NAME#v}"
+          built="$(ls dist-service/execution_plane-*.whl | head -1 | sed -E 's#.*/execution_plane-(.*)-py3-none-any\.whl#\1#')"
+          echo "tag=${expected} built=${built}"
+          if [[ "${built}" != "${expected}" ]]; then
+            echo "::error::built version ${built} does not match tag ${expected}" >&2
+            exit 1
+          fi
+
+      - name: Publish package distributions to PyPI
+        if: starts-with(github.ref, 'refs/tags/')
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: dist-service
 
   publish-image:
     runs-on: ubuntu-latest
