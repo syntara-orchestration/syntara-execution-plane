@@ -47,7 +47,7 @@ jobs:
       - name: Publish package distributions to PyPI
         # Tag pushes only: a manual dispatch on a branch derives a dev version
         # (X.Y.(Z+1).devN+g<sha>) and must never reach the registry.
-        if: starts-with(github.ref, 'refs/tags/')
+        if: startsWith(github.ref, 'refs/tags/')
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
 
   publish-service:
@@ -84,7 +84,7 @@ jobs:
       - name: Fail when the built version is not the tag
         # A dev version (X.Y.(Z+1).devN+g<sha>) means the checkout is not the
         # tagged commit -- publishing it would burn the release.
-        if: starts-with(github.ref, 'refs/tags/')
+        if: startsWith(github.ref, 'refs/tags/')
         run: |
           set -euo pipefail
           expected="${GITHUB_REF_NAME#v}"
@@ -96,7 +96,7 @@ jobs:
           fi
 
       - name: Publish package distributions to PyPI
-        if: starts-with(github.ref, 'refs/tags/')
+        if: startsWith(github.ref, 'refs/tags/')
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           packages-dir: dist-service
