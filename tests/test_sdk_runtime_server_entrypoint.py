@@ -114,9 +114,7 @@ def test_sdk_serve_runtime_uses_tls_environment_and_stops_cleanly(tmp_path: Path
     server_env = os.environ.copy()
     server_env.update(
         {
-            "PYTHONPATH": os.pathsep.join(
-                filter(None, (str(fixture_directory), server_env.get("PYTHONPATH")))
-            ),
+            "PYTHONPATH": os.pathsep.join(filter(None, (str(fixture_directory), server_env.get("PYTHONPATH")))),
             "SYNTARA_RUNTIME_CONFIG": str(runtime_config),
             "SYNTARA_RESOLVED_EXECUTION": str(resolved_execution),
             "SYNTARA_REGISTRATION_MANIFEST": str(registration_manifest),
