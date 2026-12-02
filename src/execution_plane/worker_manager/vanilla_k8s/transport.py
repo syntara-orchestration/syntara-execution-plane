@@ -120,9 +120,7 @@ def pod_body(
                 },
             }
         )
-        mounts.append(
-            {"name": "runtime-tls", "mountPath": "/run/secrets/runtime-grpc", "readOnly": True}
-        )
+        mounts.append({"name": "runtime-tls", "mountPath": "/run/secrets/runtime-grpc", "readOnly": True})
         env.extend(
             [
                 {"name": "SYNTARA_RUNTIME_GRPC_TLS_CERT", "value": "/run/secrets/runtime-grpc/server.crt"},

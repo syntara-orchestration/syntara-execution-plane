@@ -62,8 +62,10 @@ def issue_runtime_tls_material(attempt_id: str, *, lifetime_seconds: int) -> Run
                 key_agreement=False,
                 key_cert_sign=True,
                 crl_sign=True,
-                encipher_only=None,
-                decipher_only=None,
+                # These fields are unset unless key_agreement is true; the installed
+                # cryptography type annotations currently omit that allowed None.
+                encipher_only=None,  # type: ignore[arg-type]
+                decipher_only=None,  # type: ignore[arg-type]
             ),
             critical=True,
         )
@@ -128,8 +130,10 @@ def _issue_leaf(
                 key_agreement=False,
                 key_cert_sign=False,
                 crl_sign=False,
-                encipher_only=None,
-                decipher_only=None,
+                # These fields are unset unless key_agreement is true; the installed
+                # cryptography type annotations currently omit that allowed None.
+                encipher_only=None,  # type: ignore[arg-type]
+                decipher_only=None,  # type: ignore[arg-type]
             ),
             critical=True,
         )
