@@ -3,8 +3,10 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import ipaddress
+import secrets
 import tempfile
 import time
 from contextlib import suppress
@@ -20,6 +22,7 @@ from kubernetes.stream import portforward
 
 from execution_plane.no_redirect import no_redirect_configuration
 from execution_plane.worker_manager.vanilla_k8s.forward import forward_socket
+from execution_plane.worker_manager.vanilla_k8s.runtime_tls import RuntimeTlsMaterial, issue_runtime_tls_material
 from execution_plane.worker_manager.vanilla_k8s.sdk_adaptor import CHANNEL_OPTIONS, PORT, WorkloadRpcError, invoke
 
 if TYPE_CHECKING:
@@ -91,10 +94,46 @@ def pod_body(
     grace: int,
     node_selectors: list[str] | None = None,
     tolerations: list[str] | None = None,
+    runtime_tls_secret: str | None = None,
+    runtime_tls_fs_group: int = 65_532,
 ) -> dict[str, Any]:
     """Never put invocation data or cluster credentials into the pod specification."""
     volumes: list[dict[str, Any]] = [{"name": "tmp", "emptyDir": {"medium": "Memory", "sizeLimit": "64Mi"}}]
     mounts: list[dict[str, Any]] = [{"name": "tmp", "mountPath": "/tmp"}]  # noqa: S108 - isolated memory-backed pod volume
+    env: list[dict[str, str]] = []
+    pod_security_context: dict[str, Any] = {
+        "runAsNonRoot": True,
+        "seccompProfile": {"type": "RuntimeDefault"},
+    }
+    if runtime_tls_secret is not None:
+        volumes.append(
+            {
+                "name": "runtime-tls",
+                "secret": {
+                    "secretName": runtime_tls_secret,
+                    "defaultMode": 0o440,
+                    "items": [
+                        {"key": "server.crt", "path": "server.crt"},
+                        {"key": "server.key", "path": "server.key"},
+                        {"key": "client-ca.crt", "path": "client-ca.crt"},
+                    ],
+                },
+            }
+        )
+        mounts.append(
+            {"name": "runtime-tls", "mountPath": "/run/secrets/runtime-grpc", "readOnly": True}
+        )
+        env.extend(
+            [
+                {"name": "SYNTARA_RUNTIME_GRPC_TLS_CERT", "value": "/run/secrets/runtime-grpc/server.crt"},
+                {"name": "SYNTARA_RUNTIME_GRPC_TLS_KEY", "value": "/run/secrets/runtime-grpc/server.key"},
+                {
+                    "name": "SYNTARA_RUNTIME_GRPC_TLS_CLIENT_CA",
+                    "value": "/run/secrets/runtime-grpc/client-ca.crt",
+                },
+            ]
+        )
+        pod_security_context["fsGroup"] = runtime_tls_fs_group
     return {
         "apiVersion": "v1",
         "kind": "Pod",
@@ -114,13 +153,14 @@ def pod_body(
             "terminationGracePeriodSeconds": grace,
             "nodeSelector": _node_selector(node_selectors or []),
             "tolerations": _tolerations(tolerations or []),
-            "securityContext": {"runAsNonRoot": True, "seccompProfile": {"type": "RuntimeDefault"}},
+            "securityContext": pod_security_context,
             "volumes": volumes,
             "containers": [
                 {
                     "name": "node",
                     "image": image,
                     "ports": [{"name": "grpc", "containerPort": PORT}],
+                    "env": env,
                     "volumeMounts": mounts,
                     "resources": {
                         "requests": {"cpu": "100m", "memory": "128Mi"},
@@ -278,6 +318,8 @@ def job_body(
     grace: int,
     node_selectors: list[str] | None = None,
     tolerations: list[str] | None = None,
+    runtime_tls_secret: str | None = None,
+    runtime_tls_fs_group: int = 65_532,
 ) -> dict[str, Any]:
     """Wrap one hardened worker Pod in a single-attempt cold-start Job."""
     pod = pod_body(
@@ -290,6 +332,8 @@ def job_body(
         grace=grace,
         node_selectors=node_selectors,
         tolerations=tolerations,
+        runtime_tls_secret=runtime_tls_secret,
+        runtime_tls_fs_group=runtime_tls_fs_group,
     )
     pod["metadata"].pop("name", None)
     pod["metadata"].pop("namespace", None)
@@ -310,6 +354,48 @@ def job_body(
             "activeDeadlineSeconds": startup + invocation.timeout_seconds + grace,
             "ttlSecondsAfterFinished": 3600,
             "template": pod,
+        },
+    }
+
+
+def _runtime_tls_secret_body(
+    name: str,
+    *,
+    identity: str,
+    attempt_id: str,
+    job_name: str,
+    job_uid: str,
+    material: RuntimeTlsMaterial,
+) -> dict[str, Any]:
+    """Build an immutable Secret owned by exactly one workload Job."""
+    return {
+        "apiVersion": "v1",
+        "kind": "Secret",
+        "metadata": {
+            "name": name,
+            "labels": {
+                "app.kubernetes.io/name": "syntara-node",
+                "app.kubernetes.io/managed-by": "execution-plane",
+                "execution-plane.syntara.io/work-item": identity,
+                "execution-plane.syntara.io/attempt": attempt_id,
+            },
+            "ownerReferences": [
+                {
+                    "apiVersion": "batch/v1",
+                    "kind": "Job",
+                    "name": job_name,
+                    "uid": job_uid,
+                    "controller": False,
+                    "blockOwnerDeletion": False,
+                }
+            ],
+        },
+        "immutable": True,
+        "type": "Opaque",
+        "data": {
+            "server.crt": base64.b64encode(material.server_certificate).decode("ascii"),
+            "server.key": base64.b64encode(material.server_private_key).decode("ascii"),
+            "client-ca.crt": base64.b64encode(material.ca_certificate).decode("ascii"),
         },
     }
 
@@ -335,9 +421,21 @@ def run_job(  # noqa: C901, PLR0912, PLR0915 - one owned cold-start allocation
     tolerations: list[str] | None = None,
     allowed_egress_cidrs: list[str] | None = None,
     forbidden_egress_cidrs: list[str] | None = None,
+    runtime_tls_fs_group: int = 65_532,
 ) -> dict[str, Any]:
     """Execute once in a cold-start Job; application data travels only over gRPC."""
     name = "syntara-node-" + hashlib.sha256(attempt_id.encode()).hexdigest()[:32]
+    attempt_hash = hashlib.sha256(attempt_id.encode()).hexdigest()[:20]
+    tls_secret_name = f"syntara-runtime-tls-{attempt_hash}-{secrets.token_hex(4)}"
+    tls_material = issue_runtime_tls_material(
+        attempt_id,
+        lifetime_seconds=invocation.timeout_seconds + startup + grace + 300,
+    )
+    channel_credentials = grpc.ssl_channel_credentials(
+        root_certificates=tls_material.ca_certificate,
+        private_key=tls_material.client_private_key,
+        certificate_chain=tls_material.client_certificate,
+    )
     namespace = target["namespace"]
     with tempfile.TemporaryDirectory(prefix="syntara-node-") as directory:
         config = no_redirect_configuration()
@@ -367,6 +465,7 @@ def run_job(  # noqa: C901, PLR0912, PLR0915 - one owned cold-start allocation
             job_owned = False
             job_may_exist = False
             job_uid: str | None = None
+            tls_secret_created = False
             submitted = False
             connection = None
             pod_name: str | None = None
@@ -424,12 +523,54 @@ def run_job(  # noqa: C901, PLR0912, PLR0915 - one owned cold-start allocation
                             grace=grace,
                             node_selectors=node_selectors,
                             tolerations=tolerations,
+                            runtime_tls_secret=tls_secret_name,
+                            runtime_tls_fs_group=runtime_tls_fs_group,
                         ),
                         _request_timeout=15,
                     )
                     job_owned = True
                     job_uid = str(job.metadata.uid) if job.metadata and job.metadata.uid else None
                     on_resource(name, job_uid, "pending", None)
+                    if job_uid is None:
+                        message = "Kubernetes Job response did not include an owner UID for its TLS Secret"
+                        raise TransportError(message, submitted=True)
+                    try:
+                        api.create_namespaced_secret(
+                            namespace,
+                            _runtime_tls_secret_body(
+                                tls_secret_name,
+                                identity=identity,
+                                attempt_id=attempt_id,
+                                job_name=name,
+                                job_uid=job_uid,
+                                material=tls_material,
+                            ),
+                            _request_timeout=15,
+                        )
+                        tls_secret_created = True
+                    except ApiException as secret_error:
+                        # Secret API errors can echo request details; never log a
+                        # response body that could contain encoded private keys.
+                        logger.warning(
+                            "Workload runtime TLS Secret creation failed",
+                            work_item_id=identity,
+                            namespace=namespace,
+                            http_status=secret_error.status,
+                        )
+                        message = f"Kubernetes workload TLS Secret creation failed (HTTP {secret_error.status})"
+                        raise TransportError(
+                            message,
+                            retryable=secret_error.status in {429, 502, 503, 504},
+                        ) from None
+                    except Exception as secret_error:  # noqa: BLE001 - the request contains private-key bytes
+                        logger.warning(
+                            "Workload runtime TLS Secret creation failed",
+                            work_item_id=identity,
+                            namespace=namespace,
+                            error_type=type(secret_error).__name__,
+                        )
+                        message = "Kubernetes workload TLS Secret creation failed"
+                        raise TransportError(message) from None
                 except ApiException as exc:
                     if exc.status == HTTPStatus.CONFLICT:
                         # A deterministic Job may be left by a controller that lost
@@ -516,7 +657,7 @@ def run_job(  # noqa: C901, PLR0912, PLR0915 - one owned cold-start allocation
                     try:
                         with (
                             forward_socket(connection.socket(PORT)) as address,
-                            grpc.insecure_channel(address, options=CHANNEL_OPTIONS) as channel,
+                            grpc.secure_channel(address, channel_credentials, options=CHANNEL_OPTIONS) as channel,
                         ):
 
                             def mark_submitted() -> None:
@@ -677,6 +818,32 @@ def run_job(  # noqa: C901, PLR0912, PLR0915 - one owned cold-start allocation
                     progress({"version": 1, "kind": "progress", "event": "cleanup_deferred", "data": {"job": name}})
                 if job_owned and deleted:
                     cleanup_status = "complete"
+                if tls_secret_created and deleted:
+                    try:
+                        api.delete_namespaced_secret(tls_secret_name, namespace, _request_timeout=15)
+                    except ApiException as exc:
+                        if exc.status != HTTPStatus.NOT_FOUND:
+                            cleanup_status = "failed"
+                            cleanup_error = "Workload runtime TLS Secret cleanup failed"
+                            progress(
+                                {
+                                    "version": 1,
+                                    "kind": "progress",
+                                    "event": "cleanup_failed",
+                                    "data": {"runtime_tls_secret": tls_secret_name},
+                                }
+                            )
+                    except Exception:  # noqa: BLE001 - TLS cleanup must not hide the execution result
+                        cleanup_status = "failed"
+                        cleanup_error = "Workload runtime TLS Secret cleanup failed"
+                        progress(
+                            {
+                                "version": 1,
+                                "kind": "progress",
+                                "event": "cleanup_failed",
+                                "data": {"runtime_tls_secret": tls_secret_name},
+                            }
+                        )
                 if pending_transport_error is not None and (
                     pending_transport_error.cancellation_requested or (cancelled.is_set() and not submitted)
                 ):

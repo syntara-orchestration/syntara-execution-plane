@@ -64,6 +64,12 @@ spec:
                   name: execution-plane-config
                   key: node-grace-seconds
                   optional: true
+            - name: EP_RUNTIME_TLS_FS_GROUP
+              valueFrom:
+                configMapKeyRef:
+                  name: execution-plane-config
+                  key: runtime-tls-fs-group
+                  optional: true
             - name: EP_WORKLOAD_ALLOWED_EGRESS_CIDRS
               valueFrom:
                 configMapKeyRef:

@@ -24,6 +24,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from dataclasses import replace
+from pathlib import Path
 from typing import Any
 
 import grpc
@@ -240,13 +241,26 @@ def execute(invocation: ContainerInvocation) -> ContainerResult:
     )
 
 
+def _runtime_tls_credentials() -> grpc.ServerCredentials:
+    """Build the fixture runtime's mTLS listener from EP-mounted files."""
+    certificate = Path(os.environ["SYNTARA_RUNTIME_GRPC_TLS_CERT"]).read_bytes()
+    private_key = Path(os.environ["SYNTARA_RUNTIME_GRPC_TLS_KEY"]).read_bytes()
+    client_ca = Path(os.environ["SYNTARA_RUNTIME_GRPC_TLS_CLIENT_CA"]).read_bytes()
+    return grpc.ssl_server_credentials(
+        [(private_key, certificate)],
+        root_certificates=client_ca,
+        require_client_auth=True,
+    )
+
+
 def main() -> None:
-    """Serve the same SDK service consumed by the EP worker."""
+    """Serve the SDK service consumed by EP over mutually authenticated gRPC."""
     global _server_listening_mono  # noqa: PLW0603 — stamped once for execute() readers
     with ThreadPoolExecutor(max_workers=4) as pool:
         server = grpc.server(pool)
         add_container_runtime_service(server, StepRegistry({_STEP_REVISION_ID: execute}))
-        server.add_insecure_port("[::]:50051")
+        if not server.add_secure_port("[::]:50051", _runtime_tls_credentials()):
+            raise RuntimeError("could not bind the SDK fixture's TLS gRPC listener")
         server.start()
         _server_listening_mono = time.monotonic()
         server.wait_for_termination()

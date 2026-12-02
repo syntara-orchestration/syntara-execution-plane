@@ -275,6 +275,7 @@ class VanillaK8sWorkerManager(WorkerManagerBase):
                 attempt_id=context.attempt_id,
                 startup=self._settings.node_startup_seconds,
                 grace=self._settings.node_grace_seconds,
+                runtime_tls_fs_group=self._settings.runtime_tls_fs_group,
                 cancelled=cancelled,
                 progress=partial(self._log_progress, context.identity),
                 on_result=on_result,

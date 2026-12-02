@@ -13,6 +13,12 @@ class NodeLifecycleSettings(BaseSettings):
 
     node_startup_seconds: int = Field(default=120, validation_alias="EP_NODE_STARTUP_SECONDS", ge=1)
     node_grace_seconds: int = Field(default=30, validation_alias="EP_NODE_GRACE_SECONDS", ge=1)
+    runtime_tls_fs_group: int = Field(
+        default=65532,
+        validation_alias="EP_RUNTIME_TLS_FS_GROUP",
+        ge=1,
+        le=2_147_483_647,
+    )
 
 
 class WorkloadEgressSettings(BaseSettings):

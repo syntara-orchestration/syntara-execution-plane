@@ -70,6 +70,17 @@ from the syntara API after cancellation
 or deadline expiry by the SDK, bounds concurrent reads, maps callback failures to 
 safe `unavailable` errors, and neither caches nor persists credential documents.
 
+## Runtime gRPC transport
+
+EP starts the workload with `SYNTARA_RUNTIME_GRPC_TLS_CERT`,
+`SYNTARA_RUNTIME_GRPC_TLS_KEY`, and `SYNTARA_RUNTIME_GRPC_TLS_CLIENT_CA`
+pointing to read-only files in `/run/secrets/runtime-grpc`. These configure the
+workload's server identity and the CA it uses to authenticate EP. EP keeps its
+per-attempt client certificate and key in memory and verifies the workload
+against the same per-attempt CA over a TLS-secured Kubernetes port-forward.
+Workload images must use an SDK runtime that requires this mTLS configuration;
+EP does not fall back to plaintext gRPC.
+
 ## Execution and outcomes
 
 EP negotiates `Health`, checks that the image advertises the selected step (or
