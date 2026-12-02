@@ -1661,7 +1661,7 @@ components:
           title: Entry Point
         abi:
           type: string
-          const: syntara.container/v1alpha1
+          const: syntara.container/v1alpha2
           title: Abi
         schema_digests:
           additionalProperties:

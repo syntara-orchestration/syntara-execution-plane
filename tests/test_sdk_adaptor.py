@@ -10,6 +10,7 @@ from unittest.mock import Mock, patch
 import grpc
 import pytest
 from syntara_plugin.runtime import (
+    CONTAINER_ABI,
     ContainerInvocationError,
     ContainerResult,
     CredentialAccessError,
@@ -288,7 +289,7 @@ def test_runtime_reported_unknown_outcome_requires_reconciliation():
 
 
 class _Service(rpc.ContainerServiceServicer):
-    def __init__(self, events, *, abi="syntara.container/v1alpha1") -> None:
+    def __init__(self, events, *, abi=CONTAINER_ABI) -> None:
         self.events = events
         self.abi = abi
 

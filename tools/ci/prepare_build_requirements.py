@@ -1,8 +1,9 @@
 """Prepare PEP 517 dependency input for the hashed build requirements export.
 
 pybuild-deps resolves public package artifacts, but cannot inspect a PEP 508
-Git dependency. For the pinned SDK contracts source, keep its backend pinned
-here so offline builds can install that source archive from Hermeto's cache.
+Git dependency. If contracts is supplied from a source pin, keep its backend
+pinned here so offline builds can install the source archive from Hermeto's
+cache. Published contracts releases use their registry artifacts directly.
 """
 
 from __future__ import annotations
