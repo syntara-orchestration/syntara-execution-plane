@@ -47,10 +47,14 @@ def test_ep_settings_has_cold_start_and_network_defaults() -> None:
 
 def test_runtime_tls_fs_group_can_be_overridden_per_namespace(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("EP_RUNTIME_TLS_FS_GROUP", "65532")
-    monkeypatch.setenv("EP_RUNTIME_TLS_FS_GROUPS", '{"execution":12345}')
+    monkeypatch.setenv(
+        "EP_RUNTIME_TLS_FS_GROUPS",
+        '{"ep-fsgroup-check-a":1000680000,"ep-fsgroup-check-b":1000700000}',
+    )
     settings = NodeLifecycleSettings()
 
-    assert settings.runtime_tls_fs_group_for_namespace("execution") == 12345
+    assert settings.runtime_tls_fs_group_for_namespace("ep-fsgroup-check-a") == 1000680000
+    assert settings.runtime_tls_fs_group_for_namespace("ep-fsgroup-check-b") == 1000700000
     assert settings.runtime_tls_fs_group_for_namespace("other") == 65532
 
 

@@ -37,6 +37,7 @@ from syntara_plugin.runtime import (
     ExecutionContext,
     InstalledStepManifest,
     StepBinding,
+    StepBindings,
     StepDescriptor,
     StepRegistry,
     add_container_runtime_service,
@@ -178,6 +179,14 @@ def script_binding() -> StepBinding:
         credential_targets=_credential_targets(),
     )
     return StepBinding(StepDescriptor.for_installed_step(step, installed_step), step)
+
+
+def script_bindings() -> StepBindings:
+    """Expose the fixture binding through the SDK runtime bootstrap factory."""
+    binding = script_binding()
+    bindings = StepBindings()
+    bindings.bind(binding.descriptor, binding.step)
+    return bindings
 
 
 def _credential_targets() -> list[dict[str, object]]:
