@@ -276,7 +276,7 @@ class VanillaK8sWorkerManager(WorkerManagerBase):
                 startup=self._settings.node_startup_seconds,
                 grace=self._settings.node_grace_seconds,
                 cancelled=cancelled,
-                progress=partial(self._log_progress, identity=context.identity),
+                progress=partial(self._log_progress, context.identity),
                 on_result=on_result,
                 on_resource=on_resource,
                 on_execute_submitted=partial(self._mark_execute_submitted, context),

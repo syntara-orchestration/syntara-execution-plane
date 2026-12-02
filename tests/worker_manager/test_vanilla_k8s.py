@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import threading
 from typing import TYPE_CHECKING, Any
+from unittest.mock import Mock
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -21,6 +23,47 @@ from tests.worker_manager.factories import (
     vanilla_k8s_manager,
     vanilla_k8s_resources,
 )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("event", ["cleanup_failed", "cleanup_deferred"])
+@pytest.mark.parametrize("transport_failed", [False, True])
+async def test_cleanup_progress_preserves_transport_outcome(
+    monkeypatch: pytest.MonkeyPatch, event: str, *, transport_failed: bool
+) -> None:
+    settings = Settings()
+    async with vanilla_k8s_credential_resolvers(settings) as (cluster_resolver, workload_resolver):
+        resources = vanilla_k8s_resources()
+        manager = vanilla_k8s_manager(settings, cluster_resolver, workload_resolver, resources, WorkStoreStub())
+
+        async def resolve(_credential_ref: UUID, **_kwargs: object) -> str:
+            return "resolved-token"
+
+        monkeypatch.setattr(cluster_resolver, "resolve", resolve)
+        context = await manager._dispatch_context(resources[2])
+        original_error = TransportError("Kubernetes API request failed (HTTP 401)")
+        result = {"kind": "result"}
+        cleanup = Mock()
+
+        def run_job(*, progress: Callable[[dict[str, Any]], None], **_kwargs: object) -> dict[str, Any]:
+            try:
+                if transport_failed:
+                    raise original_error
+                return result
+            finally:
+                progress({"version": 1, "kind": "progress", "event": event, "data": {"job": "test-job"}})
+                cleanup()
+
+        monkeypatch.setattr(manager_module, "run_job", run_job)
+        transport = manager._start_transport(context, threading.Event(), Mock(), Mock())
+        if transport_failed:
+            with pytest.raises(TransportError) as error:
+                await transport
+            assert error.value is original_error
+        else:
+            assert await transport is result
+
+        cleanup.assert_called_once_with()
 
 
 @pytest.mark.asyncio
