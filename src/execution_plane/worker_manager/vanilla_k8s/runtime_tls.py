@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from ipaddress import ip_address
 
 from cryptography import x509
@@ -32,12 +32,13 @@ def issue_runtime_tls_material(attempt_id: str, *, lifetime_seconds: int) -> Run
     CA certificate; EP retains the client identity and CA certificate.
     """
     if lifetime_seconds < 1:
-        raise ValueError("TLS material lifetime must be positive")
+        message = "TLS material lifetime must be positive"
+        raise ValueError(message)
 
     attempt_hash = hashlib.sha256(attempt_id.encode("utf-8")).hexdigest()[:16]
     # CertificateBuilder accepts naive UTC datetimes. Keep construction in UTC,
     # then drop tzinfo only after converting to the expected representation.
-    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    now = datetime.now(UTC).replace(tzinfo=None)
     not_before = now - timedelta(minutes=5)
     not_after = now + timedelta(seconds=lifetime_seconds)
 
@@ -141,9 +142,7 @@ def _issue_leaf(
     )
     if server:
         builder = builder.add_extension(
-            x509.SubjectAlternativeName(
-                [x509.IPAddress(ip_address("127.0.0.1")), x509.DNSName("localhost")]
-            ),
+            x509.SubjectAlternativeName([x509.IPAddress(ip_address("127.0.0.1")), x509.DNSName("localhost")]),
             critical=False,
         )
     return key, builder.sign(ca_key, hashes.SHA256())
