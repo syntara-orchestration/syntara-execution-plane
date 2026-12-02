@@ -47,6 +47,9 @@ spec:
     - name: build-args
       value:
         - BUILDER_IMAGE=registry.redhat.io/ansible-automation-platform/uv-builder-rhel9:latest@sha256:bdd64fcb4597cfb665c15c4b4841ded098baa26dce1f544b4dbd17a575b8984a
+        - PRODUCT_VERSION=2026.8
+        - RELEASE=1
+        - SOURCE_COMMIT={{revision}}
     - name: build-platforms
       value:
         - linux-c4xlarge/amd64

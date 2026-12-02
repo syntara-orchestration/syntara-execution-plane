@@ -47,6 +47,10 @@ RUN if [ -n "${PIP_FIND_LINKS:-}" ]; then \
 
 FROM registry.access.redhat.com/ubi9/ubi-minimal:latest@sha256:2d4c4551af6831dcd26bbf86108c4385de5183ec8fe6b5868f6f9640fe47f4ed AS runtime
 
+ARG PRODUCT_VERSION="2026.8"
+ARG RELEASE="1"
+ARG SOURCE_COMMIT=""
+
 USER 0
 
 RUN microdnf --disableplugin=subscription-manager install --setopt=install_weak_deps=0 --nodocs -y python3.12 python3.12-pip python3.12-cffi \
@@ -75,3 +79,22 @@ RUN chown -R 1001:0 /opt/app-root && chmod -R g=u /opt/app-root
 USER 1001
 
 CMD ["python3", "-m", "execution_plane.worker"]
+
+ENV DESCRIPTION="Red Hat Ansible Automation Orchestrator" \
+    container=oci
+
+LABEL com.redhat.component="ansible-automation-orchestrator-execution-plane-container" \
+      name="ansible-automation-platform/automation-orchestrator-execution-plane-rhel9" \
+      version="${PRODUCT_VERSION}" \
+      release="${RELEASE}" \
+      cpe="cpe:/a:redhat:ansible_automation_orchestrator:2026.8::el9" \
+      summary="${DESCRIPTION}" \
+      io.openshift.tags="automation,ansible,orchestrator" \
+      io.k8s.display-name="automation-orchestrator-execution-plane-rhel9" \
+      io.k8s.description="${DESCRIPTION}" \
+      maintainer="Ansible Automation Platform Productization Team" \
+      description="${DESCRIPTION}" \
+      vendor="Red Hat, Inc." \
+      vcs-ref="${SOURCE_COMMIT}" \
+      org.opencontainers.image.version="${PRODUCT_VERSION}" \
+      org.opencontainers.image.revision="${SOURCE_COMMIT}"
