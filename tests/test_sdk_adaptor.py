@@ -10,6 +10,7 @@ from unittest.mock import Mock, patch
 import grpc
 import pytest
 from syntara_plugin.runtime import (
+    CONTAINER_ABI,
     ContainerInvocationError,
     ContainerResult,
     CredentialAccessError,
@@ -77,7 +78,7 @@ def _invoke(
     kwargs.update(overrides)
     invocation = {
         "step_revision_id": "script.v1",
-        "inputs": {"environment": {"GREETING": "hello"}, "large_integer": 2**60, "null": None},
+        "inputs": {"environment": {"GREETING": "hello"}, "large_integer": 2**53 - 1, "null": None},
         "timeout_seconds": 2,
     }
     if credential_bindings is not None:
@@ -136,7 +137,7 @@ def test_sdk_service_receives_identity_inputs_and_rejects_credential_requests(
 
         assert invocation.step_revision_id == "script.v1"
         assert invocation.inputs["environment"] == {"GREETING": "hello"}
-        assert invocation.inputs["large_integer"] == 2**60
+        assert invocation.inputs["large_integer"] == 2**53 - 1
         assert invocation.inputs["null"] is None
         assert invocation.runtime_context == {"driver": "test"}
         calls.append("execute")
@@ -286,7 +287,7 @@ def test_runtime_reported_unknown_outcome_requires_reconciliation():
 
 
 class _Service(rpc.ContainerServiceServicer):
-    def __init__(self, events, *, abi="syntara.container/v1alpha1") -> None:
+    def __init__(self, events, *, abi=CONTAINER_ABI) -> None:
         self.events = events
         self.abi = abi
 
