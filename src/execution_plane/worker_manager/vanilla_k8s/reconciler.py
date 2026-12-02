@@ -15,6 +15,7 @@ from kubernetes import client
 from kubernetes.client.exceptions import ApiException
 
 from execution_plane.credential_resolution.errors import CredentialResolutionError
+from execution_plane.no_redirect import no_redirect_configuration
 from execution_plane.store_errors import StaleClaimError
 from execution_plane.worker_manager.vanilla_k8s.cleanup import cleanup_requested_work_item_resources
 from execution_plane_client.models.execution_target import KubernetesPlacement
@@ -54,7 +55,7 @@ def _target_config(
 def _reconcile_target(config_values: dict[str, str], namespace: str) -> list[tuple[str, str, int]]:  # noqa: C901, PLR0912, PLR0915
     """Delete old policies only after their Job and every matching Pod are gone."""
     with tempfile.TemporaryDirectory(prefix="syntara-policy-reconcile-") as directory:
-        configuration = client.Configuration()
+        configuration = no_redirect_configuration()
         configuration.host = config_values["base_url"]
         token = config_values["token"]
         configuration.api_key["authorization"] = token
