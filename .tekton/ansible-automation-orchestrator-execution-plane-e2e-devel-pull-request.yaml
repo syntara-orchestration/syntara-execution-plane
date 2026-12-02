@@ -54,6 +54,10 @@ spec:
       value: https://github.com/automation-nexus/automation-orchestrator-operator.git
     - name: ao-operator-revision
       value: feat/ANSTRAT-1803
+    - name: step-types-git-url
+      value: https://github.com/syntara-orchestration/syntara-step-types.git
+    - name: step-types-revision
+      value: 46d9dc90432082ceb1edcf2064e5f7c99808634f
   pipelineRef:
     resolver: bundles
     params:
