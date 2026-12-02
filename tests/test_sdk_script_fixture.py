@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import importlib.util
 import json
-import re
 import sys
 import time
 import tomllib
@@ -58,20 +57,15 @@ class _RecordingCredentialProvider:
         return _ScopedRecordingCredentialProvider(self._documents, self.reads)
 
 
-def test_sdk_script_image_matches_ep_contracts_release() -> None:
+def test_sdk_script_image_uses_the_ep_contracts_release() -> None:
     project = tomllib.loads((Path(__file__).parents[1] / "pyproject.toml").read_text())
     dependency = next(
-        dependency
-        for dependency in project["project"]["dependencies"]
-        if dependency.startswith("syntara-plugin-contracts==")
+        item for item in project["project"]["dependencies"] if item.startswith("syntara-plugin-contracts")
     )
     containerfile = (Path(__file__).parent / "fixtures" / "sdk_script" / "Containerfile").read_text()
-    match = re.search(
-        r'^RUN pip install --no-cache-dir "(syntara-plugin-contracts==[^"\n]+)"$', containerfile, re.MULTILINE
-    )
-
-    assert match is not None
-    assert match.group(1) == dependency
+    assert dependency == "syntara-plugin-contracts==0.1.0a8"
+    assert f'RUN pip install --no-cache-dir "{dependency}"' in containerfile
+    assert "git+https://github.com/syntara-orchestration/syntara-plugin-sdk" not in containerfile
 
 
 def test_python_script_result_matches_ao_output_contract() -> None:
@@ -185,7 +179,7 @@ def test_failed_script_returns_terminal_failure() -> None:
     assert result.status_code == 1
     assert result.output["return_code"] == 7
     assert result.error_result is not None
-    assert result.error_result["code"] == "SCRIPT_FAILED"
+    assert result.error_result["code"] == "BUSINESS_RULE_FAILED"
 
 
 def test_credential_is_not_requested_without_opt_in() -> None:

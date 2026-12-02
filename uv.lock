@@ -1,5 +1,5 @@
 version = 1
-revision = 5
+revision = 2
 requires-python = ">=3.12, <3.15"
 
 [[package]]
@@ -606,7 +606,7 @@ requires-dist = [
     { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.0.0" },
     { name = "sqlmodel", specifier = ">=0.0.22" },
     { name = "structlog", specifier = ">=24.0.0" },
-    { name = "syntara-plugin-contracts", specifier = "==0.1.0a6" },
+    { name = "syntara-plugin-contracts", specifier = "==0.1.0a8" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.34.0" },
 ]
 
@@ -1931,19 +1931,20 @@ wheels = [
 
 [[package]]
 name = "syntara-plugin-contracts"
-version = "0.1.0a6"
+version = "0.1.0a8"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "grpcio" },
     { name = "jsonschema" },
+    { name = "opentelemetry-api" },
     { name = "protobuf" },
     { name = "pydantic" },
     { name = "pyyaml" },
     { name = "referencing" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/e1/3b/e1b9880d6c46ae2374686d4fe82ed78beb135cd04ab721ced0e0ac944747/syntara_plugin_contracts-0.1.0a6.tar.gz", hash = "sha256:0f3b84e22cc8ec03fa1b59b353fcef268f93df8f88af119593732e0ccced8c9f", size = 114825, upload-time = "2026-11-17T22:04:07.031Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/3e/64/907da11affd8fc6fe0af5997e9259f87ad93c2cf0e4eb7d539f1f864dad5/syntara_plugin_contracts-0.1.0a8.tar.gz", hash = "sha256:bb271c00e76d78efb490913ec21a94f62a31ab5f95dd6fa1d3c6274783e4a9ff", size = 158058, upload-time = "2026-12-01T20:17:38.773Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/dd/34/cde0e62ae0ce063891f661c18ce2b605e8a528648f43d07a09b934eb65d7/syntara_plugin_contracts-0.1.0a6-py3-none-any.whl", hash = "sha256:95d49c6d328227948e58189b8420da2bf4ae75010bf024cd7ebaf0969813805b", size = 161827, upload-time = "2026-11-17T22:04:05.749Z" },
+    { url = "https://files.pythonhosted.org/packages/5b/5e/41fe96dd71f7040238c2b3576c57a19af5d97fb70d4c9ad0e7770b38a85a/syntara_plugin_contracts-0.1.0a8-py3-none-any.whl", hash = "sha256:8b80f6a5b7c8e926898cf4ebeb54221e3128aaf6a3f14f2650f7f8438b752178", size = 209786, upload-time = "2026-12-01T20:17:37.454Z" },
 ]
 
 [[package]]
