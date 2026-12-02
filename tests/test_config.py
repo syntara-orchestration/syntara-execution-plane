@@ -34,6 +34,7 @@ def test_ep_settings_has_cold_start_and_network_defaults() -> None:
     settings = Settings()  # type: ignore[call-arg]
     assert settings.node_startup_seconds == 120
     assert settings.node_grace_seconds == 30
+    assert settings.runtime_tls_fs_groups == {}
     assert settings.api_graceful_shutdown_seconds == 20
     assert settings.workload_allowed_egress_cidrs == []
     assert settings.resource_monitor_interval_seconds == 30.0

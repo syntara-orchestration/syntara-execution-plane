@@ -208,7 +208,7 @@ def test_deliberate_failure_retains_partial_output_and_status_metadata():
         status_code=17,
         status_message="script exited",
         error_result={
-            "code": "SCRIPT_FAILED",
+            "code": "BUSINESS_RULE_FAILED",
             "message": "Script returned nonzero status",
             "retryable": True,
             "category": "business",
@@ -224,7 +224,7 @@ def test_deliberate_failure_retains_partial_output_and_status_metadata():
         "output_schema_digest": _DIGEST,
         "status_code": 17,
         "status_message": "script exited",
-        "error_code": "SCRIPT_FAILED",
+        "error_code": "BUSINESS_RULE_FAILED",
         "error_message": "Script returned nonzero status",
         "retryable": True,
     }
@@ -234,7 +234,12 @@ def test_deliberate_failure_without_output_is_still_a_terminal_failure():
     terminal = ContainerResult(
         _DIGEST,
         status_code=300,
-        error_result={"code": "FAILED", "message": "Failed", "retryable": False, "category": "business"},
+        error_result={
+            "code": "BUSINESS_RULE_FAILED",
+            "message": "Failed",
+            "retryable": False,
+            "category": "business",
+        },
         error_schema_digest="sha256:" + "b" * 64,
     )
     with _server(handler=lambda _: terminal) as channel:
