@@ -18,6 +18,7 @@ from kubernetes import client
 from kubernetes.client.exceptions import ApiException
 from kubernetes.stream import portforward
 
+from execution_plane.no_redirect import no_redirect_configuration
 from execution_plane.worker_manager.vanilla_k8s.forward import forward_socket
 from execution_plane.worker_manager.vanilla_k8s.sdk_adaptor import CHANNEL_OPTIONS, PORT, WorkloadRpcError, invoke
 
@@ -339,7 +340,7 @@ def run_job(  # noqa: C901, PLR0912, PLR0915 - one owned cold-start allocation
     name = "syntara-node-" + hashlib.sha256(attempt_id.encode()).hexdigest()[:32]
     namespace = target["namespace"]
     with tempfile.TemporaryDirectory(prefix="syntara-node-") as directory:
-        config = client.Configuration()
+        config = no_redirect_configuration()
         config.host = target["base_url"]
         # The kubernetes Python client library (PyPI `kubernetes`) renamed the bearer
         # auth scheme from 'authorization' to 'BearerToken' in v36. Its backward-compat

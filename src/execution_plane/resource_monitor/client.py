@@ -13,6 +13,8 @@ from typing import TYPE_CHECKING
 
 from kubernetes import client
 
+from execution_plane.no_redirect import no_redirect_configuration
+
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
@@ -72,7 +74,7 @@ def _configuration_from_credentials(
     directory: Path,
 ) -> client.Configuration:
     """Construct a client Configuration without logging or returning the credential."""
-    configuration = client.Configuration()
+    configuration = no_redirect_configuration()
     configuration.host = endpoint
     configuration.verify_ssl = True
     _apply_bearer_token(configuration, api_key)
