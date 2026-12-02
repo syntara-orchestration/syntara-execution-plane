@@ -13,6 +13,7 @@ import asyncio
 import contextlib
 import contextvars
 import threading
+from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import partial
 from typing import TYPE_CHECKING, Any, NoReturn
@@ -459,7 +460,7 @@ class VanillaK8sWorkerManager(WorkerManagerBase):
             logger.debug("Partial-result snapshot was not queued", work_item_id=context.identity)
             return
         data = snapshot.get("data")
-        if not isinstance(data, dict):
+        if not isinstance(data, Mapping):
             logger.warning("Partial-result snapshot had an invalid object payload", work_item_id=context.identity)
             return
         sequence = snapshot.get("sequence")
@@ -467,6 +468,7 @@ class VanillaK8sWorkerManager(WorkerManagerBase):
         if type(sequence) is not int or sequence <= 0 or type(is_last) is not bool:
             logger.warning("Partial-result snapshot had invalid progress metadata", work_item_id=context.identity)
             return
+        selected_data = _select_output(_thaw_json_object(data), context.output_config)
         self._partial_result_notifier.submit_partial_result(
             loop=loop,
             work_item_id=context.work_item_id,
@@ -476,7 +478,7 @@ class VanillaK8sWorkerManager(WorkerManagerBase):
             invocation_id=context.attempt_id,
             sequence=sequence,
             is_last=is_last,
-            data=data,
+            data=selected_data,
         )
 
     def _mark_execute_submitted(self, context: _DispatchContext) -> None:
@@ -582,3 +584,17 @@ def _select_output(raw: dict[str, Any], output_config: dict[str, str] | None) ->
     if output_config is None:
         return raw
     return {key: raw[key] for key in output_config if key in raw}
+
+
+def _thaw_json_object(value: Mapping[str, Any]) -> dict[str, Any]:
+    """Copy an SDK's immutable JSON snapshot into mutable transport containers."""
+    return {key: _thaw_json_value(item) for key, item in value.items()}
+
+
+def _thaw_json_value(value: object) -> object:
+    """Convert nested immutable SDK mappings and tuples to JSON containers."""
+    if isinstance(value, Mapping):
+        return _thaw_json_object(value)
+    if isinstance(value, (list, tuple)):
+        return [_thaw_json_value(item) for item in value]
+    return value
