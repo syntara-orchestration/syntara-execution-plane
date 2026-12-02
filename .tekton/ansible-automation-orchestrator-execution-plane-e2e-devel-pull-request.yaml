@@ -57,7 +57,7 @@ spec:
     - name: step-types-git-url
       value: https://github.com/syntara-orchestration/syntara-step-types.git
     - name: step-types-revision
-      value: 3f3ff9005775f82b25bcca4a7678c5cafdbf0fbf
+      value: 724466c6fed1d88dbcf3770c3c271cc29cf18252
   pipelineRef:
     resolver: bundles
     params:
