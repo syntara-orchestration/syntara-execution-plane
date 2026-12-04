@@ -381,6 +381,7 @@ def create_app() -> FastAPI:  # noqa: C901, PLR0915
         [
             catalog.definition("credential.resolve.cluster", 1),
             catalog.definition("credential.resolve.workload", 1),
+            catalog.definition("work.execute.partial_result", 1),
         ],
     )
     return app

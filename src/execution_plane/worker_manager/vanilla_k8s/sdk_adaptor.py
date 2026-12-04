@@ -129,6 +129,26 @@ def _deliver_log_batch(event: ContainerLogBatch, sink: Callable[[ContainerLogBat
         logger.warning("Operational log batch forwarding failed", exc_info=True)
 
 
+def _progress_frame(event: ContainerProgress) -> dict[str, Any]:
+    """Translate SDK progress into either a partial snapshot or ordinary progress."""
+    partial_result = getattr(event, "partial_result", None)
+    if partial_result is not None:
+        return {
+            "kind": "partial_result",
+            "event": event.state,
+            "data": {
+                "sequence": event.sequence,
+                "is_last": partial_result.is_last,
+                "data": partial_result.data,
+            },
+        }
+    return {
+        "kind": "progress",
+        "event": event.state,
+        "data": {"sequence": event.sequence, "message": event.message, "percent": event.percent},
+    }
+
+
 def invoke(  # noqa: C901 - stream consumption plus safe telemetry delivery
     channel: grpc.Channel,
     invocation: WorkloadInvocation,
@@ -179,13 +199,7 @@ def invoke(  # noqa: C901 - stream consumption plus safe telemetry delivery
                 message = "Workload returned events after its terminal result"
                 raise WorkloadRpcError(message)
             if isinstance(event, ContainerProgress):
-                progress(
-                    {
-                        "kind": "progress",
-                        "event": event.state,
-                        "data": {"sequence": event.sequence, "message": event.message, "percent": event.percent},
-                    }
-                )
+                progress(_progress_frame(event))
             elif isinstance(event, ContainerLogBatch):
                 # Best-effort operational telemetry (AAP-102015): a sink failure
                 # is never fatal. Like any event, a batch after the terminal
