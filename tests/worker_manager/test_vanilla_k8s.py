@@ -166,6 +166,63 @@ async def test_dispatch_context_binds_credential_resolution_to_the_work_item_att
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("agent_invocation_id", [None, "not-a-uuid"])
+async def test_dispatch_rejects_host_operations_without_a_valid_agent_invocation_id(
+    monkeypatch: pytest.MonkeyPatch, agent_invocation_id: str | None
+) -> None:
+    from execution_plane.worker_manager.vanilla_k8s.manager import WorkItemPayloadError
+
+    settings = Settings()
+    async with vanilla_k8s_credential_resolvers(settings) as (cluster_resolver, workload_resolver):
+        resources = vanilla_k8s_resources()
+        work_item = resources[2]
+        invocation = work_item.payload["invocation"]
+        assert isinstance(invocation, dict)
+        invocation["host_operations"] = ["agent.mcp.call"]
+        work_item.runtime_context = {"agent_invocation_id": agent_invocation_id} if agent_invocation_id else {}
+
+        async def resolve(_credential_ref: UUID, **_kwargs: object) -> str:
+            return "resolved-token"
+
+        monkeypatch.setattr(cluster_resolver, "resolve", resolve)
+        manager = vanilla_k8s_manager(settings, cluster_resolver, workload_resolver, resources)
+
+        with pytest.raises(WorkItemPayloadError, match="server-assigned invocation identity"):
+            await manager._dispatch_context(work_item)
+
+
+@pytest.mark.asyncio
+async def test_dispatch_binds_agent_host_operations_to_the_server_invocation_id(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from uuid import uuid4
+
+    from execution_plane.agent_operations import AgentOperationResolver
+
+    settings = Settings()
+    async with vanilla_k8s_credential_resolvers(settings) as (cluster_resolver, workload_resolver):
+        resources = vanilla_k8s_resources()
+        work_item = resources[2]
+        invocation = work_item.payload["invocation"]
+        assert isinstance(invocation, dict)
+        invocation["host_operations"] = ["agent.model.turn", "agent.mcp.call"]
+        agent_invocation_id = uuid4()
+        work_item.runtime_context = {"agent_invocation_id": str(agent_invocation_id)}
+
+        async def resolve(_credential_ref: UUID, **_kwargs: object) -> str:
+            return "resolved-token"
+
+        monkeypatch.setattr(cluster_resolver, "resolve", resolve)
+        manager = vanilla_k8s_manager(settings, cluster_resolver, workload_resolver, resources)
+
+        context = await manager._dispatch_context(work_item)
+
+    assert isinstance(context.host_handler, AgentOperationResolver)
+    assert context.host_handler._invocation_id == agent_invocation_id
+    assert context.host_handler._allowed_operations == frozenset({"agent.model.turn", "agent.mcp.call"})
+
+
+@pytest.mark.asyncio
 async def test_execute_submission_aborts_when_cancellation_wins(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
