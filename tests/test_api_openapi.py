@@ -11,7 +11,7 @@ from execution_plane.models.cluster import Cluster
 from execution_plane.models.execution_target import ExecutionTarget
 from execution_plane.models.work_item import WorkItem
 from execution_plane_client.commands.clusters import ClusterRegister
-from execution_plane_client.commands.control import Completion, CompletionStatus
+from execution_plane_client.commands.control import Completion, CompletionStatus, PartialResult
 from tests.test_command_api import command_message
 
 
@@ -102,6 +102,35 @@ def test_completion_schema_requires_work_item_id_and_is_not_accepted_as_an_inbou
     assert not validator.is_valid(message)
     message["command"]["payload"]["work_item_id"] = None
     assert not validator.is_valid(message)
+
+
+def test_partial_result_webhook_schema_includes_loop_correlation_context() -> None:
+    work_item_id = uuid4()
+    runtime_context = {
+        "execution_id": str(uuid4()),
+        "temporal_activity_id": "script_iter_0",
+    }
+    message = (
+        PartialResult(
+            work_item_id=work_item_id,
+            runtime_context=runtime_context,
+            attempt_generation=2,
+            invocation_id=f"{work_item_id}-2",
+            sequence=1,
+            is_last=False,
+            data={"job_id": 42},
+        )
+        .to_message(source_id="ep", destination_id="ao", client_id="ao")
+        .model_dump(mode="json")
+    )
+    document = create_app().openapi()
+    validator = _validator(document, "PartialResultMessageEnvelope")
+
+    validator.validate(message)
+    assert message["command"]["payload"]["runtime_context"] == runtime_context
+    partial_schema = document["components"]["schemas"]["PartialResult"]["properties"]
+    assert partial_schema["runtime_context"]["type"] == "object"
+    assert "temporal_activity_id" in partial_schema["runtime_context"]["description"]
 
 
 def test_component_schemas_are_valid_and_openapi_is_cached() -> None:

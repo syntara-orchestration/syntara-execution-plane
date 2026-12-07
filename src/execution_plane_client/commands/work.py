@@ -98,7 +98,8 @@ class WorkExecute(CommandPayload):
             "It must be unique across EP work items, including other clients' work. An existing UUID returns "
             "HTTP 409 and never overwrites or reruns that item. On an uncertain submission retry, retain the UUID "
             "and read the existing item after a conflict. Use it for reads, cancellation, completion, and credential "
-            "callbacks. Syntara supplies ActivityExecution.id, not the containing Execution.id."
+            "callbacks. Syntara normally supplies ActivityExecution.id; loop iterations are correlated with "
+            "runtime_context. This is not the containing Execution.id."
         )
     )
     runtime_context: RuntimeContext = Field(default_factory=dict, repr=False)
