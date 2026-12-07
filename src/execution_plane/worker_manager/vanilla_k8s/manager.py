@@ -39,7 +39,6 @@ from execution_plane_client.models.work_item import WorkItemStatus
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from uuid import UUID
 
     from syntara_plugin.runtime import ContainerLogBatch
     from syntara_plugin.runtime.container import CredentialResolver, HostOperationHandler
