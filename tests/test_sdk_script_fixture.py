@@ -63,7 +63,7 @@ def test_sdk_script_image_uses_the_ep_contracts_release() -> None:
         item for item in project["project"]["dependencies"] if item.startswith("syntara-plugin-contracts")
     )
     containerfile = (Path(__file__).parent / "fixtures" / "sdk_script" / "Containerfile").read_text()
-    assert dependency == "syntara-plugin-contracts==0.1.0a8"
+    assert dependency == "syntara-plugin-contracts==0.1.0a9"
     assert f'RUN pip install --no-cache-dir "{dependency}"' in containerfile
     assert "git+https://github.com/syntara-orchestration/syntara-plugin-sdk" not in containerfile
 
