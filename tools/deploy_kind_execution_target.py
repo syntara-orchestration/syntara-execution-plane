@@ -410,11 +410,8 @@ def register_kind_cluster(
     namespace: str,
     cluster_id: uuid.UUID,
     wait_seconds: int,
-    wait_for_api: int = 0,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """Wait for the Cluster to become active, then register and await its target."""
-    if wait_for_api > 0:
-        wait_for_ep_api(api_url, timeout=wait_for_api)
     token = ep_service_token()
     cluster = wait_for_cluster(api_url, token, cluster_id, wait_seconds)
     register_target(
@@ -519,6 +516,8 @@ def main() -> int:
         else:
             connect_worker_to_kind_network()
         print(f"[INFO] Kind API endpoint for the EP worker: {endpoint}")
+        if args.wait_for_api > 0:
+            wait_for_ep_api(args.api_url, timeout=args.wait_for_api)
         if args.credential_ref is None:
             args.credential_ref = create_ao_credential(
                 kubeconfig=kubeconfig,
@@ -559,7 +558,6 @@ def main() -> int:
             namespace=args.namespace,
             cluster_id=cluster_id,
             wait_seconds=args.wait_seconds,
-            wait_for_api=args.wait_for_api,
         )
     except (FileNotFoundError, RuntimeError, TimeoutError, TypeError, subprocess.CalledProcessError) as exc:
         if isinstance(exc, subprocess.CalledProcessError):
