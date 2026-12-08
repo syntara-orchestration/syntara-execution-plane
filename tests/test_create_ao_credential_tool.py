@@ -104,3 +104,67 @@ def test_credential_helper_creates_or_refreshes_the_named_ao_credential(
         assert final_payload["inputs"] == {"token": "dispatcher-token"}
         assert final_payload["project_id"] == project_id
     assert calls[4]["authorization"] == "Bearer ao-access-token"
+
+
+@pytest.mark.parametrize(
+    ("scenario", "final_method"),
+    [
+        ("create", "POST"),
+        ("refresh", "PATCH"),
+    ],
+)
+def test_integration_helper_creates_or_refreshes_the_openshift_integration(
+    monkeypatch: pytest.MonkeyPatch,
+    scenario: str,
+    final_method: str,
+) -> None:
+    """AO must own the Cluster, so the tool registers an OpenShift integration."""
+    existing = scenario == "refresh"
+    tool = _load_tool()
+    integration_id = UUID("87654321-4321-8765-4321-876543218765")
+    credential_id = UUID("12345678-1234-5678-1234-567812345678")
+    responses = [
+        {"access_token": "ao-access-token"},
+        {"resources": [{"id": str(integration_id), "name": "execution-plane-test-kind"}] if existing else []},
+        {"id": str(integration_id)},
+    ]
+    calls: list[dict[str, Any]] = []
+
+    def fake_urlopen(request: Request, **_kwargs: object) -> _FakeResponse:
+        payload = json.loads(request.data) if request.data is not None else None
+        calls.append({"method": request.get_method(), "url": request.full_url, "payload": payload})
+        assert responses
+        return _FakeResponse(responses.pop(0))
+
+    monkeypatch.setattr(tool, "urlopen", fake_urlopen)
+
+    result = tool.create_or_refresh_integration(
+        api_url="https://ao.example.test",
+        cluster_name="test-kind",
+        endpoint="https://10.89.2.5:6443",
+        ca_certificate="-----BEGIN CERTIFICATE-----\nkind-ca\n-----END CERTIFICATE-----\n",
+        management_credential_id=credential_id,
+        username="admin",
+        password="ao-password",  # noqa: S106
+        insecure=True,
+    )
+
+    assert result == integration_id
+    assert [call["method"] for call in calls] == ["POST", "GET", final_method]
+    assert calls[1]["url"].endswith("/api/v1/integrations?limit=100&name=execution-plane-test-kind")
+    final_payload = calls[2]["payload"]
+    assert final_payload is not None
+    assert final_payload["management_credential_id"] == str(credential_id)
+    assert final_payload["enabled"] is True
+    assert final_payload["configuration"] == {
+        "integration_type": "openshift",
+        "base_url": "https://10.89.2.5:6443",
+        "ca_certificate": "-----BEGIN CERTIFICATE-----\nkind-ca\n-----END CERTIFICATE-----\n",
+    }
+    if existing:
+        assert "name" not in final_payload
+        assert calls[2]["url"].endswith(f"/api/v1/integrations/{integration_id}")
+    else:
+        assert final_payload["integration_type"] == "openshift"
+        assert final_payload["name"] == "execution-plane-test-kind"
+        assert final_payload["labels"] == {"execution-plane.syntara.io/cluster": "test-kind"}
