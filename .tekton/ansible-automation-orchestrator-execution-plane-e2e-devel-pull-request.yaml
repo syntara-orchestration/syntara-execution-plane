@@ -8,6 +8,11 @@
 # pin drops when the prebuilt operator bundle honors ENABLE_EXECUTION_PLANE
 # (automation-orchestrator-operator#1573).
 #
+# THROWAWAY: this stub temporarily pins ao-operator-revision to the head of
+# automation-orchestrator-operator#1874 (always deploy the Execution Plane) to
+# run the e2e suite against that operator change. Drop the pin, or close the
+# dummy PR, once that operator PR is merged.
+#
 # Replaces the ~1,000-line inline PipelineRun. The pipeline bundle must
 # publish first (aap-konflux-pipelines#4747); the digest below points at a
 # placeholder until then — bump it when the bundle is out.
@@ -53,7 +58,7 @@ spec:
     - name: ao-operator-git-url
       value: https://github.com/automation-nexus/automation-orchestrator-operator.git
     - name: ao-operator-revision
-      value: feat/ANSTRAT-1803
+      value: fix/AAP-remove-enable-execution-plane-flag
   pipelineRef:
     resolver: bundles
     params:
