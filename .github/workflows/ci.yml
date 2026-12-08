@@ -173,6 +173,8 @@ jobs:
       # Stand up a throwaway kind cluster. deploy_kind_execution_target.py registers
       # its Cluster and then explicitly registers an ExecutionTarget through
       # the production command handlers, using the namespace with dispatcher RBAC.
+      # This job has no AO: --register-cluster-directly keeps the Cluster EP-side
+      # and the test suite stubs credential resolution (StaticCredentialResolver).
       - name: Create kind cluster
         uses: helm/kind-action@1544676c07bb3570fcb70166beaa07c4528fd4aa # v1.15.1
         with:
@@ -197,6 +199,7 @@ jobs:
           uv run python -m tools.deploy_kind_execution_target \
             --cluster-name integration-test \
             --credential-ref "$EP_KIND_CREDENTIAL_REF" \
+            --register-cluster-directly \
             --wait-for-api 60
 
       # Export a short-lived token for the kubernetes_batch_api fixture, which makes

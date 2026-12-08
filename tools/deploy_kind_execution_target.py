@@ -15,6 +15,8 @@ This script:
    in-cluster API IP is reachable from podman-compose.
 4. Creates the AO credential for the dispatcher token and the OpenShift
    integration that owns it; AO projects the integration into EP as a Cluster.
+   With --register-cluster-directly (EP-only harnesses, no AO) the Cluster is
+   registered against the EP API instead, under a deterministic id.
 5. Registers the target for that Cluster against the local EP API.
 
 Usage:
@@ -43,6 +45,7 @@ from http import HTTPStatus
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from execution_plane_client.commands.clusters import ClusterRegister
 from execution_plane_client.commands.targets import KubernetesPlacement, TargetRegister, TargetUpdate
 from tools import create_ao_credential as ao_credential
 
@@ -297,6 +300,42 @@ def wait_for_target_active(api_url: str, token: str, target_id: uuid.UUID, timeo
     raise TimeoutError(msg)
 
 
+def source_integration_id(cluster_name: str) -> uuid.UUID:
+    """Stable Cluster id for the EP-only mode, so re-runs address the same cluster."""
+    return uuid.uuid5(uuid.NAMESPACE_URL, f"https://execution-plane.local/kind/{cluster_name}")
+
+
+def register_cluster(
+    api_url: str,
+    token: str,
+    cluster_id: uuid.UUID,
+    *,
+    name: str,
+    endpoint: str,
+    credential_ref: uuid.UUID,
+    ca_certificate: str | None,
+) -> dict[str, Any]:
+    """Register the Cluster against the EP API, for harnesses that run without AO.
+
+    AO is what resolves a cluster credential during dispatch, so a Cluster
+    registered this way cannot dispatch to a real cluster unless the caller
+    stubs credential resolution.
+    """
+    return submit_resource_command(
+        api_url,
+        token,
+        ClusterRegister(
+            resource_id=cluster_id,
+            name=name,
+            endpoint=endpoint,
+            credential_ref=credential_ref,
+            ca_certificate=ca_certificate,
+            is_default=True,
+            labels={"execution-plane.syntara.io/local": "kind"},
+        ),
+    )
+
+
 def register_target(
     api_url: str,
     token: str,
@@ -369,23 +408,19 @@ def register_kind_cluster(
     binding_name: str,
     endpoint: str,
     namespace: str,
-    integration_id: uuid.UUID,
+    cluster_id: uuid.UUID,
     wait_seconds: int,
     wait_for_api: int = 0,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    """Wait for AO to project the integration as a Cluster, then register its target.
-
-    The Cluster is not registered here: AO owns it, because EP resolves cluster
-    credentials through AO and only for AO's own integrations.
-    """
+    """Wait for the Cluster to become active, then register and await its target."""
     if wait_for_api > 0:
         wait_for_ep_api(api_url, timeout=wait_for_api)
     token = ep_service_token()
-    cluster = wait_for_cluster(api_url, token, integration_id, wait_seconds)
+    cluster = wait_for_cluster(api_url, token, cluster_id, wait_seconds)
     register_target(
         api_url,
         token,
-        integration_id,
+        cluster_id,
         name=binding_name,
         endpoint=endpoint,
         namespace=namespace,
@@ -393,7 +428,7 @@ def register_kind_cluster(
     wait_for_target_active(
         api_url,
         token,
-        uuid.uuid5(integration_id, "kind-execution-target"),
+        uuid.uuid5(cluster_id, "kind-execution-target"),
         wait_seconds,
     )
     return cluster, list_execution_targets(api_url, token)
@@ -432,6 +467,15 @@ def _parse_args() -> argparse.Namespace:
         metavar="SECONDS",
         help="Poll the EP API for readiness before registering (useful when the API was just started)",
     )
+    parser.add_argument(
+        "--register-cluster-directly",
+        action="store_true",
+        help=(
+            "Register the Cluster against the EP API instead of creating an AO integration. "
+            "For EP-only harnesses that run without AO: dispatch resolves cluster credentials "
+            "through AO, so such a Cluster only works when the caller stubs that resolution."
+        ),
+    )
     parser.add_argument("--recreate", action="store_true", help="Delete and recreate the kind cluster")
     parser.add_argument("--host-worker", action="store_true", help="Use the host endpoint for AO's make dev")
     return parser.parse_args()
@@ -455,7 +499,7 @@ def main() -> int:
     if args.credential_ref is None and not args.create_ao_credential:
         msg = "--credential-ref, EP_KIND_CREDENTIAL_REF, or --create-ao-credential is required"
         raise RuntimeError(msg)
-    admin_password = _ao_admin_password(args)
+    admin_password = "" if args.register_cluster_directly else _ao_admin_password(args)
 
     kubeconfig: Path | None = None
     try:
@@ -484,23 +528,36 @@ def main() -> int:
                 admin_password=admin_password,
                 insecure=args.ao_insecure,
             )
-        print(f"[INFO] Registering the AO integration that owns cluster credential {args.credential_ref}")
-        integration_id = create_ao_integration(
-            cluster_name=args.cluster_name,
-            endpoint=endpoint,
-            ca_certificate=ca_certificate,
-            credential_ref=args.credential_ref,
-            api_url=args.ao_api_url,
-            admin_password=admin_password,
-            insecure=args.ao_insecure,
-        )
-        print(f"[INFO] AO integration {integration_id} (AO projects it into EP as the Cluster)")
+        if args.register_cluster_directly:
+            cluster_id = source_integration_id(args.cluster_name)
+            print(f"[INFO] Registering Cluster {cluster_id} directly against the EP API (no AO)")
+            register_cluster(
+                args.api_url,
+                ep_service_token(),
+                cluster_id,
+                name=args.binding_name,
+                endpoint=endpoint,
+                credential_ref=args.credential_ref,
+                ca_certificate=ca_certificate,
+            )
+        else:
+            print(f"[INFO] Registering the AO integration that owns cluster credential {args.credential_ref}")
+            cluster_id = create_ao_integration(
+                cluster_name=args.cluster_name,
+                endpoint=endpoint,
+                ca_certificate=ca_certificate,
+                credential_ref=args.credential_ref,
+                api_url=args.ao_api_url,
+                admin_password=admin_password,
+                insecure=args.ao_insecure,
+            )
+            print(f"[INFO] AO integration {cluster_id} (AO projects it into EP as the Cluster)")
         cluster, targets = register_kind_cluster(
             api_url=args.api_url,
             binding_name=args.binding_name,
             endpoint=endpoint,
             namespace=args.namespace,
-            integration_id=integration_id,
+            cluster_id=cluster_id,
             wait_seconds=args.wait_seconds,
             wait_for_api=args.wait_for_api,
         )

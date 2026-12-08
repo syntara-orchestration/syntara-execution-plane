@@ -77,6 +77,34 @@ def test_submit_cli_preserves_image_override_and_waits_for_work(monkeypatch, cap
     assert "reconciliation_required" in capsys.readouterr().out
 
 
+def test_cluster_tool_submits_register_command_in_ep_only_mode(monkeypatch):
+    requests = []
+
+    def request(method, url, token, body=None) -> tuple[int, dict]:
+        requests.append((method, url, body))
+        return 202, {"received": True}
+
+    monkeypatch.setattr(deploy_kind_execution_target, "ep_request", request)
+    cluster_id = uuid4()
+    deploy_kind_execution_target.register_cluster(
+        "https://ep.test",
+        "token",
+        cluster_id,
+        name="workers",
+        endpoint="https://cluster.test",
+        credential_ref=uuid4(),
+        ca_certificate=None,
+    )
+    assert len(requests) == 1
+    method, url, body = requests[0]
+    assert (method, url) == ("POST", "https://ep.test/v1/commands")
+    message = MessageEnvelope.model_validate(body)
+    CommandCatalog().validate(message)
+    assert message.command.command_type == "cluster.register"
+    assert message.command.payload["resource_id"] == str(cluster_id)
+    assert message.command.payload["is_default"] is True
+
+
 def test_kind_setup_registers_target_for_the_ao_integration(monkeypatch):
     """The Cluster is AO's: this tool only waits for it and registers the target."""
     requests = []
@@ -102,7 +130,7 @@ def test_kind_setup_registers_target_for_the_ao_integration(monkeypatch):
         binding_name="local",
         endpoint="https://cluster.test",
         namespace="explicit-namespace",
-        integration_id=cluster_id,
+        cluster_id=cluster_id,
         wait_seconds=10,
     )
     assert waited_for == [cluster_id]
