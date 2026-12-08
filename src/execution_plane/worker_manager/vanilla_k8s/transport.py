@@ -36,6 +36,12 @@ if TYPE_CHECKING:
 
 logger = structlog.stdlib.get_logger(__name__)
 
+_DEFAULT_RUNTIME_TLS_FS_GROUP = 65_532
+_OPENSHIFT_NAMESPACE_GROUP_ANNOTATIONS = (
+    "openshift.io/sa.scc.supplemental-groups",
+    "openshift.io/sa.scc.uid-range",
+)
+
 
 def _network_contains(
     parent: ipaddress.IPv4Network | ipaddress.IPv6Network,
@@ -62,6 +68,17 @@ def _truncate_for_log(value: object) -> str | None:
     if len(text) > _MAX_LOGGED_BODY_CHARS:
         return text[:_MAX_LOGGED_BODY_CHARS] + "…(truncated)"
     return text
+
+
+def _resolve_runtime_tls_fs_group(api: client.CoreV1Api, namespace: str, override: int | None) -> int | None:
+    """Use an explicit GID, an OpenShift SCC allocation, or the Kubernetes default."""
+    if override is not None:
+        return override
+    target_namespace = api.read_namespace(namespace, _request_timeout=15)
+    annotations = target_namespace.metadata.annotations if target_namespace.metadata else None
+    if annotations and any(annotations.get(key) for key in _OPENSHIFT_NAMESPACE_GROUP_ANNOTATIONS):
+        return None
+    return _DEFAULT_RUNTIME_TLS_FS_GROUP
 
 
 class TransportError(Exception):
@@ -95,7 +112,7 @@ def pod_body(
     node_selectors: list[str] | None = None,
     tolerations: list[str] | None = None,
     runtime_tls_secret: str | None = None,
-    runtime_tls_fs_group: int = 65_532,
+    runtime_tls_fs_group: int | None = 65_532,
 ) -> dict[str, Any]:
     """Never put invocation data or cluster credentials into the pod specification."""
     volumes: list[dict[str, Any]] = [{"name": "tmp", "emptyDir": {"medium": "Memory", "sizeLimit": "64Mi"}}]
@@ -131,7 +148,8 @@ def pod_body(
                 },
             ]
         )
-        pod_security_context["fsGroup"] = runtime_tls_fs_group
+        if runtime_tls_fs_group is not None:
+            pod_security_context["fsGroup"] = runtime_tls_fs_group
     return {
         "apiVersion": "v1",
         "kind": "Pod",
@@ -317,7 +335,7 @@ def job_body(
     node_selectors: list[str] | None = None,
     tolerations: list[str] | None = None,
     runtime_tls_secret: str | None = None,
-    runtime_tls_fs_group: int = 65_532,
+    runtime_tls_fs_group: int | None = 65_532,
 ) -> dict[str, Any]:
     """Wrap one hardened worker Pod in a single-attempt cold-start Job."""
     pod = pod_body(
@@ -419,7 +437,7 @@ def run_job(  # noqa: C901, PLR0912, PLR0915 - one owned cold-start allocation
     tolerations: list[str] | None = None,
     allowed_egress_cidrs: list[str] | None = None,
     forbidden_egress_cidrs: list[str] | None = None,
-    runtime_tls_fs_group: int = 65_532,
+    runtime_tls_fs_group: int | None = None,
 ) -> dict[str, Any]:
     """Execute once in a cold-start Job; application data travels only over gRPC."""
     name = "syntara-node-" + hashlib.sha256(attempt_id.encode()).hexdigest()[:32]
@@ -474,6 +492,11 @@ def run_job(  # noqa: C901, PLR0912, PLR0915 - one owned cold-start allocation
             cleanup_status = "not_required"
             cleanup_error: str | None = None
             try:
+                resolved_runtime_tls_fs_group = _resolve_runtime_tls_fs_group(
+                    api,
+                    namespace,
+                    runtime_tls_fs_group,
+                )
                 on_resource(name, None, "pending", None)
                 policy_body_value = network_policy_body(
                     identity,
@@ -522,7 +545,7 @@ def run_job(  # noqa: C901, PLR0912, PLR0915 - one owned cold-start allocation
                             node_selectors=node_selectors,
                             tolerations=tolerations,
                             runtime_tls_secret=tls_secret_name,
-                            runtime_tls_fs_group=runtime_tls_fs_group,
+                            runtime_tls_fs_group=resolved_runtime_tls_fs_group,
                         ),
                         _request_timeout=15,
                     )

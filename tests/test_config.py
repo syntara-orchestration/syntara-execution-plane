@@ -35,6 +35,7 @@ def test_ep_settings_has_cold_start_and_network_defaults() -> None:
     settings = Settings()  # type: ignore[call-arg]
     assert settings.node_startup_seconds == 120
     assert settings.node_grace_seconds == 30
+    assert settings.runtime_tls_fs_group is None
     assert settings.runtime_tls_fs_groups == {}
     assert settings.api_graceful_shutdown_seconds == 20
     assert settings.workload_allowed_egress_cidrs == []
@@ -53,9 +54,19 @@ def test_runtime_tls_fs_group_can_be_overridden_per_namespace(monkeypatch: pytes
     )
     settings = NodeLifecycleSettings()
 
-    assert settings.runtime_tls_fs_group_for_namespace("ep-fsgroup-check-a") == 1000680000
-    assert settings.runtime_tls_fs_group_for_namespace("ep-fsgroup-check-b") == 1000700000
-    assert settings.runtime_tls_fs_group_for_namespace("other") == 65532
+    assert settings.runtime_tls_fs_group_override_for_namespace("ep-fsgroup-check-a") == 1000680000
+    assert settings.runtime_tls_fs_group_override_for_namespace("ep-fsgroup-check-b") == 1000700000
+    assert settings.runtime_tls_fs_group_override_for_namespace("other") == 65532
+
+
+def test_runtime_tls_fs_group_global_override_is_used_when_no_namespace_override(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("EP_RUNTIME_TLS_FS_GROUP", "12345")
+    monkeypatch.delenv("EP_RUNTIME_TLS_FS_GROUPS", raising=False)
+    settings = NodeLifecycleSettings()
+
+    assert settings.runtime_tls_fs_group_override_for_namespace("execution") == 12345
 
 
 def test_runtime_tls_fs_group_rejects_invalid_namespace_names(monkeypatch: pytest.MonkeyPatch) -> None:

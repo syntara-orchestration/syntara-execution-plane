@@ -1,6 +1,8 @@
 """Contract checks for the cold-start Job and its workload network policy."""
 
 import base64
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 from syntara_plugin.runtime import ContainerResult
@@ -8,6 +10,7 @@ from syntara_plugin.runtime import ContainerResult
 from execution_plane.worker_manager.vanilla_k8s.manager import NodeExecutionError, _map_result
 from execution_plane.worker_manager.vanilla_k8s.runtime_tls import RuntimeTlsMaterial
 from execution_plane.worker_manager.vanilla_k8s.transport import (
+    _resolve_runtime_tls_fs_group,
     _runtime_tls_secret_body,
     job_body,
     network_policy_body,
@@ -86,6 +89,52 @@ def test_job_body_mounts_runtime_tls_secret_for_the_workload() -> None:
             "value": "/run/secrets/runtime-grpc/client-ca.crt",
         },
     ]
+
+
+def test_job_body_omits_fs_group_when_delegating_to_openshift_scc() -> None:
+    job = job_body(
+        "syntara-node-attempt",
+        "work-item-id",
+        "work-item-id-2",
+        "registry.example/node@sha256:abc",
+        _invocation(),
+        startup=90,
+        grace=15,
+        runtime_tls_secret="syntara-runtime-tls-attempt",  # noqa: S106 - resource name, not credential
+        runtime_tls_fs_group=None,
+    )
+
+    pod_spec = job["spec"]["template"]["spec"]
+    assert "fsGroup" not in pod_spec["securityContext"]
+    assert pod_spec["volumes"][-1]["secret"]["defaultMode"] == 0o440
+
+
+@pytest.mark.parametrize(
+    "annotation",
+    ["openshift.io/sa.scc.supplemental-groups", "openshift.io/sa.scc.uid-range"],
+)
+def test_runtime_tls_fs_group_uses_openshift_namespace_allocation(annotation: str) -> None:
+    api = Mock()
+    api.read_namespace.return_value = SimpleNamespace(
+        metadata=SimpleNamespace(annotations={annotation: "1000670000/10000"})
+    )
+
+    assert _resolve_runtime_tls_fs_group(api, "execution", None) is None
+    api.read_namespace.assert_called_once_with("execution", _request_timeout=15)
+
+
+def test_runtime_tls_fs_group_falls_back_for_unannotated_namespace() -> None:
+    api = Mock()
+    api.read_namespace.return_value = SimpleNamespace(metadata=SimpleNamespace(annotations={}))
+
+    assert _resolve_runtime_tls_fs_group(api, "execution", None) == 65_532
+
+
+def test_runtime_tls_fs_group_explicit_override_skips_namespace_lookup() -> None:
+    api = Mock()
+
+    assert _resolve_runtime_tls_fs_group(api, "execution", 12345) == 12345
+    api.read_namespace.assert_not_called()
 
 
 def test_runtime_tls_secret_is_immutable_and_owned_by_its_job() -> None:
