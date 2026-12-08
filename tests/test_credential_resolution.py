@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import httpx
@@ -18,6 +19,25 @@ from execution_plane.credential_resolution.errors import (
     CredentialResolutionMismatchError,
 )
 from execution_plane.credential_resolution.workload import WorkloadCredentialResolver
+
+
+@pytest.mark.asyncio
+async def test_callback_client_uses_the_explicit_request_timeout() -> None:
+    callback_client = CallbackHTTPClient(url=None)
+    callback_client._url = "https://ao.example.test/api/execution_plane/v1/commands"
+    callback_client._client = AsyncMock()
+    response = httpx.Response(202)
+    callback_client._client.post.return_value = response
+
+    result = await callback_client.post_json({"message": "test"}, timeout_seconds=2.5)
+
+    assert result is response
+    callback_client._client.post.assert_awaited_once_with(
+        callback_client._url,
+        json={"message": "test"},
+        timeout=2.5,
+    )
+    await callback_client.close()
 
 
 def test_credential_resolver_uses_dedicated_callback_settings(monkeypatch: pytest.MonkeyPatch) -> None:

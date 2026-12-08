@@ -99,9 +99,11 @@ def test_invoke_passes_the_host_credential_handler_to_the_sdk_stream():
         *,
         timeout_seconds: float | None = None,
         credential_handler: CredentialResolver | None = None,
+        host_handler: object | None = None,
     ) -> Iterator[ContainerResult]:
         nonlocal captured_handler
         captured_handler = credential_handler
+        assert host_handler is None
         yield ContainerResult("sha256:" + "a" * 64, output={"result": "done"})
 
     mock_client = Mock()
@@ -213,6 +215,30 @@ def test_invoke_forwards_sdk_partial_result_progress(monkeypatch: pytest.MonkeyP
             },
         }
     ]
+
+
+def test_invoke_rejects_a_stream_without_a_terminal_result(monkeypatch: pytest.MonkeyPatch) -> None:
+    from execution_plane.worker_manager.vanilla_k8s import sdk_adaptor
+
+    client = Mock()
+    client.health.return_value = ["script.v1"]
+    client.stream.return_value = iter([])
+    monkeypatch.setattr(sdk_adaptor, "ContainerClient", lambda _channel: client)
+
+    with pytest.raises(WorkloadRpcError, match="without a terminal result"):
+        _invoke(Mock())
+
+
+def test_invoke_rejects_events_after_a_terminal_result(monkeypatch: pytest.MonkeyPatch) -> None:
+    from execution_plane.worker_manager.vanilla_k8s import sdk_adaptor
+
+    client = Mock()
+    client.health.return_value = ["script.v1"]
+    client.stream.return_value = iter([ContainerResult(_DIGEST, output={}), object()])
+    monkeypatch.setattr(sdk_adaptor, "ContainerClient", lambda _channel: client)
+
+    with pytest.raises(WorkloadRpcError, match="events after its terminal result"):
+        _invoke(Mock())
 
 
 def test_cancellation_before_health_does_not_submit():

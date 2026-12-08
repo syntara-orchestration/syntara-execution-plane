@@ -54,12 +54,21 @@ def test_job_body_mounts_runtime_tls_secret_for_the_workload() -> None:
         _invocation(),
         startup=90,
         grace=15,
+        resolved_execution_config_map="syntara-node-attempt-resolved",
         runtime_tls_secret="syntara-runtime-tls-attempt",  # noqa: S106 - resource name, not credential
         runtime_tls_fs_group=12345,
     )
 
     pod_spec = job["spec"]["template"]["spec"]
     assert pod_spec["securityContext"]["fsGroup"] == 12345
+    assert pod_spec["volumes"][1] == {
+        "name": "resolved-execution",
+        "configMap": {
+            "name": "syntara-node-attempt-resolved",
+            "defaultMode": 0o444,
+            "items": [{"key": "resolved.json", "path": "resolved.json"}],
+        },
+    }
     assert pod_spec["volumes"][-1] == {
         "name": "runtime-tls",
         "secret": {
@@ -78,7 +87,13 @@ def test_job_body_mounts_runtime_tls_secret_for_the_workload() -> None:
         "mountPath": "/run/secrets/runtime-grpc",
         "readOnly": True,
     }
+    assert container["volumeMounts"][1] == {
+        "name": "resolved-execution",
+        "mountPath": "/run/syntara",
+        "readOnly": True,
+    }
     assert container["env"] == [
+        {"name": "SYNTARA_RESOLVED_EXECUTION", "value": "/run/syntara/resolved.json"},
         {"name": "SYNTARA_RUNTIME_GRPC_TLS_CERT", "value": "/run/secrets/runtime-grpc/server.crt"},
         {"name": "SYNTARA_RUNTIME_GRPC_TLS_KEY", "value": "/run/secrets/runtime-grpc/server.key"},
         {
