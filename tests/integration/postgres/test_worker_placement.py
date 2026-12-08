@@ -267,10 +267,12 @@ async def test_worker_fails_claimed_work_when_postgres_has_no_matching_target(
             persisted = await session.get(WorkItem, placement.work_id)
             assert persisted is not None
             assert persisted.status is WorkItemStatus.FAILED
-            assert persisted.result == {
-                "error": "No execution target matched placement requirements",
-                "error_type": "TargetUnavailable",
-            }
+            # Other tests share the database, so only this target's verdict is asserted.
+            assert persisted.result is not None
+            assert persisted.result["error"] == "No execution target matched placement requirements"
+            assert persisted.result["error_type"] == "TargetUnavailable"
+            expected = {"target_id": str(placement.target_id), "reason": "selector_mismatch"}
+            assert expected in persisted.result["ineligible"]
             assert persisted.completed_at is not None
             assert persisted.claim_owner_id is None
 

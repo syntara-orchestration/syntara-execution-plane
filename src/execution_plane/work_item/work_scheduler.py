@@ -44,7 +44,16 @@ class WorkScheduler:
         if not resolved.available_targets:
             await self._store.set_result(
                 item.id,
-                {"error": "No execution target matched placement requirements", "error_type": "TargetUnavailable"},
+                {
+                    "error": "No execution target matched placement requirements",
+                    "error_type": "TargetUnavailable",
+                    # Carry the reasons: without them the caller only learns that
+                    # nothing matched, not that every target was, say, degraded.
+                    "ineligible": [
+                        {"target_id": str(ineligible.target.id), "reason": ineligible.reason.value}
+                        for ineligible in resolved.ineligible_targets
+                    ],
+                },
                 WorkItemStatus.FAILED,
                 claim_owner_id=claim_owner_id,
                 claim_generation=item.claim_generation,

@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Create a local kind cluster and register it as an Execution Plane target.
 
-Cluster and ExecutionTarget registration are separate commands. This tool
-registers the Cluster, then explicitly creates or updates its local target.
+Cluster and ExecutionTarget registration are separate commands, and the Cluster
+is registered through AO, not directly against the EP API: EP resolves cluster
+credentials back through AO (``credential.resolve.cluster``) and AO only answers
+for its own OpenShift integrations. Registering the Cluster EP-side leaves AO
+with no integration to resolve, which breaks dispatch.
 
 This script:
 
@@ -10,7 +13,11 @@ This script:
 2. Applies deploy/kubernetes/execution-target/rbac.yaml (syntara-dispatcher).
 3. Attaches the running EP worker container to the kind network so the
    in-cluster API IP is reachable from podman-compose.
-4. Registers the cluster and its target against the local EP API.
+4. Creates the AO credential for the dispatcher token and the OpenShift
+   integration that owns it; AO projects the integration into EP as a Cluster.
+   With --register-cluster-directly (EP-only harnesses, no AO) the Cluster is
+   registered against the EP API instead, under a deterministic id.
+5. Registers the target for that Cluster against the local EP API.
 
 Usage:
     make setup && uvx podman-compose up --build -d
@@ -173,6 +180,29 @@ def create_ao_credential(
     )
 
 
+def create_ao_integration(
+    *,
+    cluster_name: str,
+    endpoint: str,
+    ca_certificate: str,
+    credential_ref: uuid.UUID,
+    api_url: str,
+    admin_password: str,
+    insecure: bool,
+) -> uuid.UUID:
+    """Create or refresh the AO integration that owns the cluster credential."""
+    return ao_credential.create_or_refresh_integration(
+        api_url=api_url,
+        cluster_name=cluster_name,
+        endpoint=endpoint,
+        ca_certificate=ca_certificate,
+        management_credential_id=credential_ref,
+        username="admin",
+        password=admin_password,
+        insecure=insecure,
+    )
+
+
 def cluster_ca_pem(kubeconfig: Path) -> str:
     """Return the Kubernetes API CA as PEM text for EP cluster TLS verification."""
     result = kubectl(
@@ -249,22 +279,53 @@ def submit_resource_command(api_url: str, token: str, command: CommandPayload) -
     return payload
 
 
+def wait_for_target_active(api_url: str, token: str, target_id: uuid.UUID, timeout: int) -> dict[str, Any]:
+    """Poll until the target reports active.
+
+    A freshly registered target is not immediately schedulable: the resource
+    monitor needs two consecutive successful probes before it stops treating the
+    target as degraded, and a degraded target is excluded from placement.
+    """
+    deadline = time.time() + timeout
+    url = f"{api_url.rstrip('/')}/v1/execution-targets/{target_id}"
+    while time.time() < deadline:
+        status, payload = ep_request("GET", url, token)
+        if status == HTTPStatus.OK and isinstance(payload, dict):
+            target_status = payload.get("status")
+            print(f"[INFO] Target status: {target_status}")
+            if target_status == "active":
+                return payload
+        time.sleep(3)
+    msg = f"Timed out waiting for target {target_id} to become active"
+    raise TimeoutError(msg)
+
+
+def source_integration_id(cluster_name: str) -> uuid.UUID:
+    """Stable Cluster id for the EP-only mode, so re-runs address the same cluster."""
+    return uuid.uuid5(uuid.NAMESPACE_URL, f"https://execution-plane.local/kind/{cluster_name}")
+
+
 def register_cluster(
     api_url: str,
     token: str,
-    source_integration_id: uuid.UUID,
+    cluster_id: uuid.UUID,
     *,
     name: str,
     endpoint: str,
     credential_ref: uuid.UUID,
     ca_certificate: str | None,
 ) -> dict[str, Any]:
-    """Register only the Cluster, idempotently using the caller-supplied id."""
+    """Register the Cluster against the EP API, for harnesses that run without AO.
+
+    AO is what resolves a cluster credential during dispatch, so a Cluster
+    registered this way cannot dispatch to a real cluster unless the caller
+    stubs credential resolution.
+    """
     return submit_resource_command(
         api_url,
         token,
         ClusterRegister(
-            resource_id=source_integration_id,
+            resource_id=cluster_id,
             name=name,
             endpoint=endpoint,
             credential_ref=credential_ref,
@@ -318,13 +379,14 @@ def register_target(
     return submit_resource_command(api_url, token, command)
 
 
-def wait_for_cluster(api_url: str, token: str, source_integration_id: uuid.UUID, timeout: int) -> dict[str, Any]:
-    """Poll until the registered cluster reports active.
+def wait_for_cluster(api_url: str, token: str, cluster_id: uuid.UUID, timeout: int) -> dict[str, Any]:
+    """Poll until AO's projected Cluster reports active.
 
-    The cluster's physical id is this caller-supplied UUID, so address it by id.
+    AO projects the integration into EP as a Cluster whose id is the integration
+    id, so the caller addresses it by that id.
     """
     deadline = time.time() + timeout
-    url = f"{api_url}/v1/clusters/{source_integration_id}"
+    url = f"{api_url}/v1/clusters/{cluster_id}"
     while time.time() < deadline:
         status, payload = ep_request("GET", url, token)
         if status == HTTPStatus.OK and isinstance(payload, dict):
@@ -336,52 +398,35 @@ def wait_for_cluster(api_url: str, token: str, source_integration_id: uuid.UUID,
                 msg = payload.get("status_message") or "Cluster registration failed"
                 raise RuntimeError(msg)
         time.sleep(3)
-    msg = f"Timed out waiting for cluster {source_integration_id} to become active"
+    msg = f"Timed out waiting for cluster {cluster_id} to become active"
     raise TimeoutError(msg)
-
-
-def source_integration_id(cluster_name: str) -> uuid.UUID:
-    """Stable identity so re-runs address the same cluster instead of creating another."""
-    return uuid.uuid5(uuid.NAMESPACE_URL, f"https://execution-plane.local/kind/{cluster_name}")
 
 
 def register_kind_cluster(
     *,
     api_url: str,
-    cluster_name: str,
     binding_name: str,
     endpoint: str,
     namespace: str,
-    credential_ref: uuid.UUID,
-    ca_certificate: str,
+    cluster_id: uuid.UUID,
     wait_seconds: int,
-    wait_for_api: int = 0,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    """Register the kind Cluster, then its independently managed target.
-
-    When *wait_for_api* is non-zero the EP API is polled for readiness first.
-    """
-    if wait_for_api > 0:
-        wait_for_ep_api(api_url, timeout=wait_for_api)
+    """Wait for the Cluster to become active, then register and await its target."""
     token = ep_service_token()
-    integration_id = source_integration_id(cluster_name)
-    register_cluster(
-        api_url,
-        token,
-        integration_id,
-        name=binding_name,
-        endpoint=endpoint,
-        credential_ref=credential_ref,
-        ca_certificate=ca_certificate,
-    )
-    cluster = wait_for_cluster(api_url, token, integration_id, wait_seconds)
+    cluster = wait_for_cluster(api_url, token, cluster_id, wait_seconds)
     register_target(
         api_url,
         token,
-        integration_id,
+        cluster_id,
         name=binding_name,
         endpoint=endpoint,
         namespace=namespace,
+    )
+    wait_for_target_active(
+        api_url,
+        token,
+        uuid.uuid5(cluster_id, "kind-execution-target"),
+        wait_seconds,
     )
     return cluster, list_execution_targets(api_url, token)
 
@@ -419,6 +464,15 @@ def _parse_args() -> argparse.Namespace:
         metavar="SECONDS",
         help="Poll the EP API for readiness before registering (useful when the API was just started)",
     )
+    parser.add_argument(
+        "--register-cluster-directly",
+        action="store_true",
+        help=(
+            "Register the Cluster against the EP API instead of creating an AO integration. "
+            "For EP-only harnesses that run without AO: dispatch resolves cluster credentials "
+            "through AO, so such a Cluster only works when the caller stubs that resolution."
+        ),
+    )
     parser.add_argument("--recreate", action="store_true", help="Delete and recreate the kind cluster")
     parser.add_argument("--host-worker", action="store_true", help="Use the host endpoint for AO's make dev")
     return parser.parse_args()
@@ -431,18 +485,18 @@ def _ao_admin_password(args: argparse.Namespace) -> str:
     else:
         password = os.environ.get("AO_ADMIN_PASSWORD", "")
     if not password:
-        msg = "--ao-admin-password-file or AO_ADMIN_PASSWORD is required with --create-ao-credential"
+        msg = "--ao-admin-password-file or AO_ADMIN_PASSWORD is required to register the AO integration"
         raise RuntimeError(msg)
     return password
 
 
 def main() -> int:
-    """Create kind and register its cluster and target."""
+    """Create kind and register its AO integration, cluster, and target."""
     args = _parse_args()
     if args.credential_ref is None and not args.create_ao_credential:
         msg = "--credential-ref, EP_KIND_CREDENTIAL_REF, or --create-ao-credential is required"
         raise RuntimeError(msg)
-    admin_password = _ao_admin_password(args) if args.create_ao_credential and args.credential_ref is None else ""
+    admin_password = "" if args.register_cluster_directly else _ao_admin_password(args)
 
     kubeconfig: Path | None = None
     try:
@@ -453,15 +507,6 @@ def main() -> int:
             kubeconfig = Path(handle.name)
         export_kubeconfig(args.cluster_name, kubeconfig)
         apply_workload_rbac(kubeconfig, args.namespace)
-        if args.credential_ref is None:
-            args.credential_ref = create_ao_credential(
-                kubeconfig=kubeconfig,
-                cluster_name=args.cluster_name,
-                namespace=args.namespace,
-                api_url=args.ao_api_url,
-                admin_password=admin_password,
-                insecure=args.ao_insecure,
-            )
         ca_certificate = cluster_ca_pem(kubeconfig)
         endpoint = f"https://{node_internal_ip(kubeconfig)}:{CONTROL_PLANE_PORT}"
         if args.host_worker:
@@ -471,16 +516,48 @@ def main() -> int:
         else:
             connect_worker_to_kind_network()
         print(f"[INFO] Kind API endpoint for the EP worker: {endpoint}")
+        if args.wait_for_api > 0:
+            wait_for_ep_api(args.api_url, timeout=args.wait_for_api)
+        if args.credential_ref is None:
+            args.credential_ref = create_ao_credential(
+                kubeconfig=kubeconfig,
+                cluster_name=args.cluster_name,
+                namespace=args.namespace,
+                api_url=args.ao_api_url,
+                admin_password=admin_password,
+                insecure=args.ao_insecure,
+            )
+        if args.register_cluster_directly:
+            cluster_id = source_integration_id(args.cluster_name)
+            print(f"[INFO] Registering Cluster {cluster_id} directly against the EP API (no AO)")
+            register_cluster(
+                args.api_url,
+                ep_service_token(),
+                cluster_id,
+                name=args.binding_name,
+                endpoint=endpoint,
+                credential_ref=args.credential_ref,
+                ca_certificate=ca_certificate,
+            )
+        else:
+            print(f"[INFO] Registering the AO integration that owns cluster credential {args.credential_ref}")
+            cluster_id = create_ao_integration(
+                cluster_name=args.cluster_name,
+                endpoint=endpoint,
+                ca_certificate=ca_certificate,
+                credential_ref=args.credential_ref,
+                api_url=args.ao_api_url,
+                admin_password=admin_password,
+                insecure=args.ao_insecure,
+            )
+            print(f"[INFO] AO integration {cluster_id} (AO projects it into EP as the Cluster)")
         cluster, targets = register_kind_cluster(
             api_url=args.api_url,
-            cluster_name=args.cluster_name,
             binding_name=args.binding_name,
             endpoint=endpoint,
             namespace=args.namespace,
-            credential_ref=args.credential_ref,
-            ca_certificate=ca_certificate,
+            cluster_id=cluster_id,
             wait_seconds=args.wait_seconds,
-            wait_for_api=args.wait_for_api,
         )
     except (FileNotFoundError, RuntimeError, TimeoutError, TypeError, subprocess.CalledProcessError) as exc:
         if isinstance(exc, subprocess.CalledProcessError):
