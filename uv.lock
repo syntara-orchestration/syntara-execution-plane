@@ -605,7 +605,7 @@ requires-dist = [
     { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.0.0" },
     { name = "sqlmodel", specifier = ">=0.0.22" },
     { name = "structlog", specifier = ">=24.0.0" },
-    { name = "syntara-plugin-contracts", specifier = "==0.1.0a8" },
+    { name = "syntara-plugin-contracts", specifier = "==0.1.0a9" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.34.0" },
 ]
 
@@ -1930,7 +1930,7 @@ wheels = [
 
 [[package]]
 name = "syntara-plugin-contracts"
-version = "0.1.0a8"
+version = "0.1.0a9"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "grpcio" },
@@ -1941,9 +1941,9 @@ dependencies = [
     { name = "pyyaml" },
     { name = "referencing" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/3e/64/907da11affd8fc6fe0af5997e9259f87ad93c2cf0e4eb7d539f1f864dad5/syntara_plugin_contracts-0.1.0a8.tar.gz", hash = "sha256:bb271c00e76d78efb490913ec21a94f62a31ab5f95dd6fa1d3c6274783e4a9ff", size = 158058, upload-time = "2026-12-01T20:17:38.773Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/68/43/a8b45862deb50c4cae90669825dda0b0f03740eb3c0445ef2c07d0630d56/syntara_plugin_contracts-0.1.0a9.tar.gz", hash = "sha256:691342c13324bc6964d9c06015543865451de6748e7ea9cded8d2698126bbea2", size = 158313, upload-time = "2026-12-02T20:47:38.374Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/5b/5e/41fe96dd71f7040238c2b3576c57a19af5d97fb70d4c9ad0e7770b38a85a/syntara_plugin_contracts-0.1.0a8-py3-none-any.whl", hash = "sha256:8b80f6a5b7c8e926898cf4ebeb54221e3128aaf6a3f14f2650f7f8438b752178", size = 209786, upload-time = "2026-12-01T20:17:37.454Z" },
+    { url = "https://files.pythonhosted.org/packages/d5/ec/ba520b033a544362a32ef8e2bdc3aac9c2a5d6ba7e95e244661cd827c03b/syntara_plugin_contracts-0.1.0a9-py3-none-any.whl", hash = "sha256:48e1349912aa5531e4d55ed6b6f04c2ab438dfcb3e26aa9ccb95906fb1763c88", size = 210043, upload-time = "2026-12-02T20:47:36.666Z" },
 ]
 
 [[package]]
