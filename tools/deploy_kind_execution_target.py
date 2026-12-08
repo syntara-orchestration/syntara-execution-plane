@@ -45,6 +45,8 @@ from http import HTTPStatus
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+import yaml
+
 from execution_plane_client.commands.clusters import ClusterRegister
 from execution_plane_client.commands.targets import KubernetesPlacement, TargetRegister, TargetUpdate
 from tools import create_ao_credential as ao_credential
@@ -138,15 +140,61 @@ def kubectl(
     return _run(["kubectl", "--kubeconfig", str(kubeconfig), *args], input_text=input_text, check=check)
 
 
-def apply_workload_rbac(kubeconfig: Path, namespace: str) -> None:
-    """Install the namespace and the dispatcher Role from the shared target manifest."""
+def render_workload_rbac_manifest(
+    workload_namespace: str,
+    dispatcher_namespace: str = DEFAULT_NAMESPACE,
+) -> str:
+    """Render target RBAC with workload permissions scoped separately from the dispatcher identity."""
     if not WORKLOAD_RBAC_PATH.is_file():
         msg = f"Workload RBAC manifest not found: {WORKLOAD_RBAC_PATH}"
         raise FileNotFoundError(msg)
-    print(f"[INFO] Applying {WORKLOAD_RBAC_PATH} in namespace {namespace}")
-    manifest = WORKLOAD_RBAC_PATH.read_text()
-    if namespace != DEFAULT_NAMESPACE:
-        manifest = manifest.replace(DEFAULT_NAMESPACE, namespace)
+
+    if not workload_namespace.strip() or not dispatcher_namespace.strip():
+        msg = "Workload and dispatcher namespaces must be non-empty"
+        raise ValueError(msg)
+
+    documents = [doc for doc in yaml.safe_load_all(WORKLOAD_RBAC_PATH.read_text(encoding="utf-8")) if doc]
+    for document in documents:
+        kind = document.get("kind")
+        metadata = document.get("metadata", {})
+        if kind == "Namespace":
+            metadata["name"] = dispatcher_namespace
+        elif kind == "ServiceAccount":
+            metadata["namespace"] = dispatcher_namespace
+        elif kind in {"Role", "RoleBinding"}:
+            metadata["namespace"] = workload_namespace
+            if kind == "RoleBinding":
+                for subject in document.get("subjects", []):
+                    if subject.get("kind") == "ServiceAccount" and subject.get("name") == DEFAULT_SERVICE_ACCOUNT:
+                        subject["namespace"] = dispatcher_namespace
+        elif kind == "ClusterRoleBinding":
+            for subject in document.get("subjects", []):
+                if subject.get("kind") == "ServiceAccount" and subject.get("name") == DEFAULT_SERVICE_ACCOUNT:
+                    subject["namespace"] = dispatcher_namespace
+
+    if workload_namespace != dispatcher_namespace:
+        documents.insert(
+            1,
+            {"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": workload_namespace}},
+        )
+
+    return yaml.safe_dump_all(documents, sort_keys=False)
+
+
+def apply_workload_rbac(
+    kubeconfig: Path,
+    workload_namespace: str,
+    dispatcher_namespace: str = DEFAULT_NAMESPACE,
+) -> None:
+    """Install dispatcher identity and bind its workload permissions in the target namespace."""
+    if not WORKLOAD_RBAC_PATH.is_file():
+        msg = f"Workload RBAC manifest not found: {WORKLOAD_RBAC_PATH}"
+        raise FileNotFoundError(msg)
+    print(
+        f"[INFO] Applying {WORKLOAD_RBAC_PATH} for workload namespace {workload_namespace} "
+        f"and dispatcher namespace {dispatcher_namespace}"
+    )
+    manifest = render_workload_rbac_manifest(workload_namespace, dispatcher_namespace)
     kubectl(kubeconfig, "apply", "-f", "-", input_text=manifest)
 
 
@@ -442,7 +490,12 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--namespace",
         default=DEFAULT_NAMESPACE,
-        help="Workload namespace (rewritten into the shared RBAC manifest when not the default)",
+        help="Namespace for workload Jobs, Secrets, Pods, and NetworkPolicies",
+    )
+    parser.add_argument(
+        "--dispatcher-namespace",
+        default=DEFAULT_NAMESPACE,
+        help="Namespace containing the syntara-dispatcher ServiceAccount",
     )
     parser.add_argument("--binding-name", default=DEFAULT_BINDING_NAME)
     parser.add_argument("--api-url", default=os.environ.get("EP_API_URL", DEFAULT_API_URL))
@@ -506,7 +559,7 @@ def main() -> int:
         with tempfile.NamedTemporaryFile(prefix=f"kubeconfig-{args.cluster_name}-", delete=False) as handle:
             kubeconfig = Path(handle.name)
         export_kubeconfig(args.cluster_name, kubeconfig)
-        apply_workload_rbac(kubeconfig, args.namespace)
+        apply_workload_rbac(kubeconfig, args.namespace, args.dispatcher_namespace)
         ca_certificate = cluster_ca_pem(kubeconfig)
         endpoint = f"https://{node_internal_ip(kubeconfig)}:{CONTROL_PLANE_PORT}"
         if args.host_worker:
@@ -522,7 +575,7 @@ def main() -> int:
             args.credential_ref = create_ao_credential(
                 kubeconfig=kubeconfig,
                 cluster_name=args.cluster_name,
-                namespace=args.namespace,
+                namespace=args.dispatcher_namespace,
                 api_url=args.ao_api_url,
                 admin_password=admin_password,
                 insecure=args.ao_insecure,

@@ -4,6 +4,8 @@ from pathlib import Path
 
 import yaml
 
+from tools.deploy_kind_execution_target import render_workload_rbac_manifest
+
 RBAC_PATH = Path(__file__).resolve().parents[2] / "deploy" / "kubernetes" / "execution-target" / "rbac.yaml"
 
 
@@ -37,6 +39,24 @@ def test_dispatcher_role_matches_vanilla_k8s_transport() -> None:
     assert (("",), ("secrets",), ("create", "delete")) in rules
     assert "pods/log" not in resources
     assert "pods/exec" not in resources
+
+
+def test_workload_rbac_can_target_a_namespace_separate_from_the_dispatcher() -> None:
+    documents = [
+        doc for doc in yaml.safe_load_all(render_workload_rbac_manifest("ao-execution", "execution-plane")) if doc
+    ]
+    namespaces = {doc["metadata"]["name"] for doc in documents if doc["kind"] == "Namespace"}
+    service_account = next(doc for doc in documents if doc["kind"] == "ServiceAccount")
+    role = next(doc for doc in documents if doc["kind"] == "Role")
+    role_binding = next(doc for doc in documents if doc["kind"] == "RoleBinding")
+    cluster_role_binding = next(doc for doc in documents if doc["kind"] == "ClusterRoleBinding")
+
+    assert namespaces == {"execution-plane", "ao-execution"}
+    assert service_account["metadata"]["namespace"] == "execution-plane"
+    assert role["metadata"]["namespace"] == "ao-execution"
+    assert role_binding["metadata"]["namespace"] == "ao-execution"
+    assert role_binding["subjects"][0]["namespace"] == "execution-plane"
+    assert cluster_role_binding["subjects"][0]["namespace"] == "execution-plane"
 
 
 def test_resource_monitor_cluster_role_can_get_namespaces() -> None:

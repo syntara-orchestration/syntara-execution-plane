@@ -194,10 +194,13 @@ jobs:
           mkdir -p integration-test-logs
           uv run execution-plane-api > integration-test-logs/api.log 2>&1 &
 
+      # Exercise workloads in a namespace separate from the dispatcher identity.
       - name: Provision RBAC and register kind cluster
         run: |
           uv run python -m tools.deploy_kind_execution_target \
             --cluster-name integration-test \
+            --namespace ao-execution \
+            --dispatcher-namespace execution-plane \
             --credential-ref "$EP_KIND_CREDENTIAL_REF" \
             --register-cluster-directly \
             --wait-for-api 60
@@ -215,7 +218,7 @@ jobs:
           {
             echo "EP_IT_K8S_ENDPOINT=${endpoint}"
             echo "EP_IT_K8S_TOKEN=${token}"
-            echo "EP_IT_K8S_NAMESPACE=execution-plane"
+            echo "EP_IT_K8S_NAMESPACE=ao-execution"
             printf "EP_IT_K8S_CA_CERT<<EOF\n%s\nEOF\n" "${ca_cert_pem}"
           } >> "$GITHUB_ENV"
 
