@@ -270,6 +270,7 @@ async def test_worker_fails_claimed_work_when_postgres_has_no_matching_target(
             assert persisted.result == {
                 "error": "No execution target matched placement requirements",
                 "error_type": "TargetUnavailable",
+                "ineligible": [{"target_id": str(placement.target_id), "reason": "selector_mismatch"}],
             }
             assert persisted.completed_at is not None
             assert persisted.claim_owner_id is None
