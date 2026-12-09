@@ -1,5 +1,14 @@
 #!/usr/bin/env python3
-"""Create or refresh an AO bearer-token credential for an Execution Plane target."""
+"""Create or refresh AO-side state for an Execution Plane target.
+
+EP never holds cluster credentials: it asks AO to resolve one with a
+``credential.resolve.cluster`` command, and AO only answers for a Cluster whose
+id is one of its own OpenShift integrations. An EP Cluster registered directly
+by an EP client therefore cannot dispatch — AO rejects the handshake with
+"Cluster integration is not eligible for credential resolution". This module
+creates the two AO records that make the handshake work: the bearer-token
+credential the dispatcher uses, and the integration that owns it.
+"""
 
 from __future__ import annotations
 
@@ -191,6 +200,86 @@ def create_or_refresh_credential(
         return UUID(credential_id)
     except ValueError as exc:
         message = f"AO credential id {credential_id!r} is not a UUID"
+        raise RuntimeError(message) from exc
+
+
+def create_or_refresh_integration(
+    *,
+    api_url: str,
+    cluster_name: str,
+    endpoint: str,
+    ca_certificate: str,
+    management_credential_id: UUID,
+    username: str,
+    password: str,
+    integration_name: str | None = None,
+    insecure: bool = False,
+) -> UUID:
+    """Create the named OpenShift integration or refresh it, returning its id.
+
+    The integration id is what EP must use as the Cluster id: AO matches the two
+    when EP resolves the cluster credential, and a mismatch is refused.
+    """
+    api_root = api_url.rstrip("/")
+    access_token = _login(api_root, username, password, insecure=insecure)
+    headers = {"Authorization": f"Bearer {access_token}"}
+    name = integration_name or f"execution-plane-{cluster_name}"
+    configuration = {
+        "integration_type": "openshift",
+        "base_url": endpoint,
+        "ca_certificate": ca_certificate,
+    }
+    query = urlencode({"limit": "100", "name": name})
+    response = _request_json(
+        "GET",
+        f"{api_root}/api/v1/integrations?{query}",
+        headers=headers,
+        insecure=insecure,
+    )
+    integrations = _resource_list(response, "integrations")
+    existing = next((item for item in integrations if item.get("name") == name), None)
+
+    if existing is None:
+        created = _request_json(
+            "POST",
+            f"{api_root}/api/v1/integrations",
+            headers=headers,
+            payload={
+                "name": name,
+                "description": "Execution Plane kind cluster dispatcher",
+                "integration_type": "openshift",
+                "configuration": configuration,
+                "management_credential_id": str(management_credential_id),
+                "enabled": True,
+                "labels": {"execution-plane.syntara.io/cluster": cluster_name},
+            },
+            insecure=insecure,
+        )
+    else:
+        existing_id = existing.get("id")
+        if not isinstance(existing_id, str):
+            message = f"AO integration {name!r} has no id"
+            raise RuntimeError(message)
+        created = _request_json(
+            "PATCH",
+            f"{api_root}/api/v1/integrations/{existing_id}",
+            headers=headers,
+            payload={
+                "configuration": configuration,
+                "management_credential_id": str(management_credential_id),
+                "enabled": True,
+            },
+            insecure=insecure,
+        )
+
+    integration_id = created.get("id") if isinstance(created, dict) else None
+    if not isinstance(integration_id, str):
+        message = "AO integration response has no id"
+        raise TypeError(message)
+    try:
+        return UUID(integration_id)
+    except ValueError as exc:
+        message = f"AO integration id {integration_id!r} is not a UUID"
         raise RuntimeError(message) from exc
 
 

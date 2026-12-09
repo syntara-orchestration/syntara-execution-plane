@@ -153,6 +153,11 @@ explicitly registers an ExecutionTarget with the chosen namespace. Re-running
 the tool updates the existing target. `tools/submit_work_item.py` posts a script work item to the
 local API.
 
+When workload Pods run in a namespace separate from the dispatcher ServiceAccount,
+pass both namespaces explicitly. For example, use `--namespace ao-execution
+--dispatcher-namespace execution-plane` to bind the dispatcher only in the
+workload namespace while keeping its ServiceAccount in `execution-plane`.
+
 ```bash
 make setup
 uvx podman-compose up --build -d

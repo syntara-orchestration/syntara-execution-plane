@@ -9,6 +9,8 @@ from uuid import UUID, uuid4
 from execution_plane.execution_target_reconciler.types import (
     ClusterSnapshot,
     ExecutionTargetSnapshot,
+    IneligibilityReason,
+    IneligibleTarget,
     ReconcileResult,
     ResolveOutcome,
     WorkRequirements,
@@ -182,11 +184,44 @@ async def test_no_matching_target_fails_claimed_work():
     assert resolver.requirements == [WorkRequirements(selectors={"env": "production"})]
     assert store.results == [
         (
-            {"error": "No execution target matched placement requirements", "error_type": "TargetUnavailable"},
+            {
+                "error": "No execution target matched placement requirements",
+                "error_type": "TargetUnavailable",
+                "ineligible": [],
+            },
             WorkItemStatus.FAILED,
         )
     ]
     assert store.released_claims == []
+
+
+async def test_no_matching_target_records_why_targets_were_ineligible():
+    """The result carries the filter reasons, so callers see more than "no match"."""
+    cluster = _cluster()
+    target = _target(cluster)
+    item = _reserved_item()
+    store = _WorkStore(item, {target.id: (cluster, target)})
+    resolver = _PlacementResolver(
+        ReconcileResult(
+            [],
+            [IneligibleTarget(_snapshot(cluster, target), IneligibilityReason.HEALTH)],
+            ResolveOutcome.NO_MATCHING_TARGETS,
+        )
+    )
+    scheduler = WorkScheduler(store, resolver)
+
+    assert await scheduler.claim_and_place_work() is None
+
+    assert store.results == [
+        (
+            {
+                "error": "No execution target matched placement requirements",
+                "error_type": "TargetUnavailable",
+                "ineligible": [{"target_id": str(target.id), "reason": "health"}],
+            },
+            WorkItemStatus.FAILED,
+        )
+    ]
 
 
 async def test_exhausted_candidates_release_claimed_work():

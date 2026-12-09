@@ -77,7 +77,7 @@ def test_submit_cli_preserves_image_override_and_waits_for_work(monkeypatch, cap
     assert "reconciliation_required" in capsys.readouterr().out
 
 
-def test_cluster_tool_submits_register_command(monkeypatch):
+def test_cluster_tool_submits_register_command_in_ep_only_mode(monkeypatch):
     requests = []
 
     def request(method, url, token, body=None) -> tuple[int, dict]:
@@ -85,11 +85,11 @@ def test_cluster_tool_submits_register_command(monkeypatch):
         return 202, {"received": True}
 
     monkeypatch.setattr(deploy_kind_execution_target, "ep_request", request)
-    integration_id = uuid4()
+    cluster_id = uuid4()
     deploy_kind_execution_target.register_cluster(
         "https://ep.test",
         "token",
-        integration_id,
+        cluster_id,
         name="workers",
         endpoint="https://cluster.test",
         credential_ref=uuid4(),
@@ -101,14 +101,23 @@ def test_cluster_tool_submits_register_command(monkeypatch):
     message = MessageEnvelope.model_validate(body)
     CommandCatalog().validate(message)
     assert message.command.command_type == "cluster.register"
-    assert message.command.payload["resource_id"] == str(integration_id)
+    assert message.command.payload["resource_id"] == str(cluster_id)
     assert message.command.payload["is_default"] is True
 
 
-def test_kind_setup_registers_cluster_then_target_with_explicit_namespace(monkeypatch):
+def test_kind_setup_registers_target_for_the_ao_integration(monkeypatch):
+    """The Cluster is AO's: this tool only waits for it and registers the target."""
     requests = []
+    cluster_id = uuid4()
+    waited_for = []
     monkeypatch.setattr(deploy_kind_execution_target, "ep_service_token", lambda: "token")
-    monkeypatch.setattr(deploy_kind_execution_target, "wait_for_cluster", lambda *_args: {"status": "active"})
+
+    def wait_for_cluster(_api_url: str, _token: str, resource_id: object, _timeout: int) -> dict[str, str]:
+        waited_for.append(resource_id)
+        return {"status": "active"}
+
+    monkeypatch.setattr(deploy_kind_execution_target, "wait_for_cluster", wait_for_cluster)
+    monkeypatch.setattr(deploy_kind_execution_target, "wait_for_target_active", lambda *_args: {"status": "active"})
     monkeypatch.setattr(deploy_kind_execution_target, "list_execution_targets", lambda *_args, **_kwargs: [])
 
     def request(method, url, token, body=None) -> tuple[int, dict]:
@@ -118,21 +127,17 @@ def test_kind_setup_registers_cluster_then_target_with_explicit_namespace(monkey
     monkeypatch.setattr(deploy_kind_execution_target, "ep_request", request)
     deploy_kind_execution_target.register_kind_cluster(
         api_url="https://ep.test",
-        cluster_name="kind",
         binding_name="local",
         endpoint="https://cluster.test",
         namespace="explicit-namespace",
-        credential_ref=uuid4(),
-        ca_certificate=None,
+        cluster_id=cluster_id,
         wait_seconds=10,
     )
-    assert [message.command.command_type for message in requests] == ["cluster.register", "execution_target.register"]
-    for message in requests:
-        CommandCatalog().validate(message)
-    cluster = requests[0].command.payload
-    target = requests[1].command.payload
-    assert "namespace" not in cluster
-    assert target["cluster_id"] == cluster["resource_id"]
+    assert waited_for == [cluster_id]
+    assert [message.command.command_type for message in requests] == ["execution_target.register"]
+    CommandCatalog().validate(requests[0])
+    target = requests[0].command.payload
+    assert target["cluster_id"] == str(cluster_id)
     assert target["placement"] == {
         "type": "kubernetes",
         "namespace": "explicit-namespace",
