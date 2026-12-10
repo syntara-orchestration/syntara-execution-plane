@@ -25,7 +25,7 @@ if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
 
 
-def _cluster() -> Cluster:
+def _cluster(*, source_client_id: str = "client-a") -> Cluster:
     now = datetime.now(UTC)
     return Cluster(
         id=uuid4(),
@@ -35,6 +35,7 @@ def _cluster() -> Cluster:
         status=ClusterStatus.ACTIVE,
         enabled=True,
         cluster_type=ClusterType.OPENSHIFT,
+        source_client_id=source_client_id,
         created_by=uuid4(),
         created_at=now,
         updated_by=uuid4(),
@@ -65,7 +66,7 @@ def _target(cluster: Cluster) -> ExecutionTarget:
 def _reserved_item() -> WorkItem:
     return WorkItem(
         id=uuid4(),
-        client_id="test-client",
+        client_id="client-a",
         status=WorkItemStatus.CLAIMED,
         payload={"selectors": {"env": "production"}},
         claim_owner_id=uuid4(),
@@ -81,6 +82,7 @@ def _snapshot(cluster: Cluster, target: ExecutionTarget) -> ExecutionTargetSnaps
         labels=dict(cluster.labels),
         cluster_type=cluster.cluster_type,
         enabled=cluster.enabled,
+        source_client_id=cluster.source_client_id,
     )
     return ExecutionTargetSnapshot(
         id=target.id,
@@ -195,16 +197,21 @@ async def test_no_matching_target_fails_claimed_work():
     assert store.released_claims == []
 
 
-async def test_no_matching_target_records_why_targets_were_ineligible():
-    """The result carries the filter reasons, so callers see more than "no match"."""
-    cluster = _cluster()
+async def test_no_matching_target_omits_other_clients_targets():
+    """Failed placement diagnostics carry only the work owner's target UUIDs."""
+    cluster = _cluster(source_client_id="client-a")
+    other_cluster = _cluster(source_client_id="client-b")
     target = _target(cluster)
+    other_target = _target(other_cluster)
     item = _reserved_item()
-    store = _WorkStore(item, {target.id: (cluster, target)})
+    store = _WorkStore(item, {target.id: (cluster, target), other_target.id: (other_cluster, other_target)})
     resolver = _PlacementResolver(
         ReconcileResult(
             [],
-            [IneligibleTarget(_snapshot(cluster, target), IneligibilityReason.HEALTH)],
+            [
+                IneligibleTarget(_snapshot(cluster, target), IneligibilityReason.HEALTH),
+                IneligibleTarget(_snapshot(other_cluster, other_target), IneligibilityReason.SELECTOR_MISMATCH),
+            ],
             ResolveOutcome.NO_MATCHING_TARGETS,
         )
     )
@@ -222,6 +229,9 @@ async def test_no_matching_target_records_why_targets_were_ineligible():
             WorkItemStatus.FAILED,
         )
     ]
+    serialized_result = repr(store.results[0][0])
+    assert str(target.id) in serialized_result
+    assert str(other_target.id) not in serialized_result
 
 
 async def test_exhausted_candidates_release_claimed_work():

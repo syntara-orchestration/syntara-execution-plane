@@ -129,7 +129,9 @@ and filtering.
 Queries exclude management credential references, CA material and work invocation data.
 Work lists omit result bodies; individual reads return the full stored result,
 with `result_size_bytes` indicating its size. This supports recovery if a callback
-was missed, without needing command history. Health probes remain at
+was missed, without needing command history. Failed placement results contain target IDs
+and ineligibility reasons only for targets owned by the authenticated client; targets
+owned by other clients are omitted. Health probes remain at
 `/healthz/live` and `/healthz/ready`.
 
 ## Credential resolution is a command

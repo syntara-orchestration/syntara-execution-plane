@@ -52,6 +52,7 @@ class WorkScheduler:
                     "ineligible": [
                         {"target_id": str(ineligible.target.id), "reason": ineligible.reason.value}
                         for ineligible in resolved.ineligible_targets
+                        if ineligible.target.cluster.source_client_id == item.client_id
                     ],
                 },
                 WorkItemStatus.FAILED,
