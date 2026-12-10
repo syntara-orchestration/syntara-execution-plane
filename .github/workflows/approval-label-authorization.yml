@@ -13,7 +13,7 @@ permissions:
 jobs:
   approval-label-authorization:
     name: Verify approval label authorization
-    uses: ansible/actions/.github/workflows/approval-label-authorization.yml@88a8f7b6c7d5cd318062b87c61254a780e421600
+    uses: ansible/actions/.github/workflows/approval-label-authorization.yml@9806a3d906d4858d3b0d2de7e5f2eb752e8f1237
     with:
       app-client-id: ${{ vars.ANSIBLE_ORG_MEMBERS_READ_ONLY_APP_CLIENT_ID }}
     secrets:
