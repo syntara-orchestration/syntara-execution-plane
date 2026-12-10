@@ -6,6 +6,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import ipaddress
+import json
 import secrets
 import tempfile
 import time
@@ -30,7 +31,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from syntara_plugin.runtime import ContainerLogBatch
-    from syntara_plugin.runtime.container import CredentialResolver
+    from syntara_plugin.runtime.container import CredentialResolver, HostOperationHandler
 
     from execution_plane_client.commands.work import WorkloadInvocation
 
@@ -52,6 +53,8 @@ def _network_contains(
 # return an arbitrarily large page — truncate so one bad response can't flood
 # the log.
 _MAX_LOGGED_BODY_CHARS = 2048
+_RESOLVED_EXECUTION_FILENAME = "resolved.json"
+_RESOLVED_EXECUTION_PATH = f"/run/syntara/{_RESOLVED_EXECUTION_FILENAME}"
 
 
 def _truncate_for_log(value: object) -> str | None:
@@ -62,6 +65,50 @@ def _truncate_for_log(value: object) -> str | None:
     if len(text) > _MAX_LOGGED_BODY_CHARS:
         return text[:_MAX_LOGGED_BODY_CHARS] + "…(truncated)"
     return text
+
+
+def resolved_execution_config_map_body(
+    name: str,
+    identity: str,
+    attempt_id: str,
+    invocation: WorkloadInvocation,
+) -> dict[str, Any]:
+    """Build the immutable read-only SDK binding document for one attempt."""
+    if invocation.resolved_execution is None:
+        message = "resolved execution metadata is required to create its ConfigMap"
+        raise ValueError(message)
+    binding = invocation.resolved_execution.bindings[0]
+    document = {
+        "bindings": [
+            {
+                "stepRevisionId": binding.step_revision_id,
+                "stepIdentity": binding.step_identity,
+                "runtimeKind": binding.runtime_kind,
+                "entryPoint": binding.entry_point,
+                "abi": binding.abi,
+                "schemaDigests": binding.schema_digests,
+            }
+        ]
+    }
+    return {
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "metadata": {
+            "name": name,
+            "labels": {
+                "app.kubernetes.io/name": "syntara-node",
+                "app.kubernetes.io/managed-by": "execution-plane",
+                "execution-plane.syntara.io/work-item": identity,
+                "execution-plane.syntara.io/attempt": attempt_id,
+            },
+        },
+        "immutable": True,
+        "data": {
+            _RESOLVED_EXECUTION_FILENAME: json.dumps(
+                document, ensure_ascii=False, allow_nan=False, separators=(",", ":")
+            )
+        },
+    }
 
 
 class TransportError(Exception):
@@ -92,6 +139,7 @@ def pod_body(
     *,
     startup: int,
     grace: int,
+    resolved_execution_config_map: str | None = None,
     node_selectors: list[str] | None = None,
     tolerations: list[str] | None = None,
     runtime_tls_secret: str | None = None,
@@ -100,11 +148,38 @@ def pod_body(
     """Never put invocation data or cluster credentials into the pod specification."""
     volumes: list[dict[str, Any]] = [{"name": "tmp", "emptyDir": {"medium": "Memory", "sizeLimit": "64Mi"}}]
     mounts: list[dict[str, Any]] = [{"name": "tmp", "mountPath": "/tmp"}]  # noqa: S108 - isolated memory-backed pod volume
-    env: list[dict[str, str]] = []
     pod_security_context: dict[str, Any] = {
         "runAsNonRoot": True,
         "seccompProfile": {"type": "RuntimeDefault"},
     }
+    container: dict[str, Any] = {
+        "name": "node",
+        "image": image,
+        "ports": [{"name": "grpc", "containerPort": PORT}],
+        "volumeMounts": mounts,
+        "resources": {
+            "requests": {"cpu": "100m", "memory": "128Mi"},
+            "limits": {"cpu": "1", "memory": "512Mi"},
+        },
+        "securityContext": {
+            "allowPrivilegeEscalation": False,
+            "readOnlyRootFilesystem": True,
+            "capabilities": {"drop": ["ALL"]},
+        },
+    }
+    if resolved_execution_config_map is not None:
+        volumes.append(
+            {
+                "name": "resolved-execution",
+                "configMap": {
+                    "name": resolved_execution_config_map,
+                    "defaultMode": 0o444,
+                    "items": [{"key": _RESOLVED_EXECUTION_FILENAME, "path": _RESOLVED_EXECUTION_FILENAME}],
+                },
+            }
+        )
+        mounts.append({"name": "resolved-execution", "mountPath": "/run/syntara", "readOnly": True})
+        container["env"] = [{"name": "SYNTARA_RESOLVED_EXECUTION", "value": _RESOLVED_EXECUTION_PATH}]
     if runtime_tls_secret is not None:
         volumes.append(
             {
@@ -121,7 +196,7 @@ def pod_body(
             }
         )
         mounts.append({"name": "runtime-tls", "mountPath": "/run/secrets/runtime-grpc", "readOnly": True})
-        env.extend(
+        container.setdefault("env", []).extend(
             [
                 {"name": "SYNTARA_RUNTIME_GRPC_TLS_CERT", "value": "/run/secrets/runtime-grpc/server.crt"},
                 {"name": "SYNTARA_RUNTIME_GRPC_TLS_KEY", "value": "/run/secrets/runtime-grpc/server.key"},
@@ -153,24 +228,7 @@ def pod_body(
             "tolerations": _tolerations(tolerations or []),
             "securityContext": pod_security_context,
             "volumes": volumes,
-            "containers": [
-                {
-                    "name": "node",
-                    "image": image,
-                    "ports": [{"name": "grpc", "containerPort": PORT}],
-                    "env": env,
-                    "volumeMounts": mounts,
-                    "resources": {
-                        "requests": {"cpu": "100m", "memory": "128Mi"},
-                        "limits": {"cpu": "1", "memory": "512Mi"},
-                    },
-                    "securityContext": {
-                        "allowPrivilegeEscalation": False,
-                        "readOnlyRootFilesystem": True,
-                        "capabilities": {"drop": ["ALL"]},
-                    },
-                }
-            ],
+            "containers": [container],
         },
     }
 
@@ -314,6 +372,7 @@ def job_body(
     *,
     startup: int,
     grace: int,
+    resolved_execution_config_map: str | None = None,
     node_selectors: list[str] | None = None,
     tolerations: list[str] | None = None,
     runtime_tls_secret: str | None = None,
@@ -328,6 +387,7 @@ def job_body(
         invocation,
         startup=startup,
         grace=grace,
+        resolved_execution_config_map=resolved_execution_config_map,
         node_selectors=node_selectors,
         tolerations=tolerations,
         runtime_tls_secret=runtime_tls_secret,
@@ -414,6 +474,7 @@ def run_job(  # noqa: C901, PLR0912, PLR0915 - one owned cold-start allocation
     runtime_context: dict[str, object] | None = None,
     on_execute_submitted: Callable[[], None] | None = None,
     credential_handler: CredentialResolver,
+    host_handler: HostOperationHandler | None = None,
     log_sink: Callable[[ContainerLogBatch], None] | None = None,
     node_selectors: list[str] | None = None,
     tolerations: list[str] | None = None,
@@ -421,7 +482,7 @@ def run_job(  # noqa: C901, PLR0912, PLR0915 - one owned cold-start allocation
     forbidden_egress_cidrs: list[str] | None = None,
     runtime_tls_fs_group: int = 65_532,
 ) -> dict[str, Any]:
-    """Execute once in a cold-start Job; application data travels only over gRPC."""
+    """Execute once in a cold-start Job; invocation data uses gRPC and bindings use a read-only ConfigMap."""
     name = "syntara-node-" + hashlib.sha256(attempt_id.encode()).hexdigest()[:32]
     attempt_hash = hashlib.sha256(attempt_id.encode()).hexdigest()[:20]
     tls_secret_name = f"syntara-runtime-tls-{attempt_hash}-{secrets.token_hex(4)}"
@@ -434,6 +495,7 @@ def run_job(  # noqa: C901, PLR0912, PLR0915 - one owned cold-start allocation
         private_key=tls_material.client_private_key,
         certificate_chain=tls_material.client_certificate,
     )
+    resolved_execution_config_map = f"{name}-resolved" if invocation.resolved_execution is not None else None
     namespace = target["namespace"]
     with tempfile.TemporaryDirectory(prefix="syntara-node-") as directory:
         config = no_redirect_configuration()
@@ -469,6 +531,7 @@ def run_job(  # noqa: C901, PLR0912, PLR0915 - one owned cold-start allocation
             pod_name: str | None = None
             policy_name = f"{name}-network"
             policy_owned = False
+            resolved_execution_config_map_owned = False
             pending_transport_error: TransportError | None = None
             deleted = False
             cleanup_status = "not_required"
@@ -507,6 +570,24 @@ def run_job(  # noqa: C901, PLR0912, PLR0915 - one owned cold-start allocation
                         message = "Existing workload NetworkPolicy does not match this work item"
                         raise TransportError(message) from None
                     policy_owned = True
+                if resolved_execution_config_map is not None:
+                    try:
+                        api.create_namespaced_config_map(
+                            namespace,
+                            resolved_execution_config_map_body(
+                                resolved_execution_config_map,
+                                identity,
+                                attempt_id,
+                                invocation,
+                            ),
+                            _request_timeout=15,
+                        )
+                        resolved_execution_config_map_owned = True
+                    except ApiException as exc:
+                        if exc.status == HTTPStatus.CONFLICT:
+                            message = "Resolved execution metadata already exists for this attempt"
+                            raise TransportError(message) from None
+                        raise
                 job_may_exist = True
                 try:
                     job = batch_api.create_namespaced_job(
@@ -519,6 +600,7 @@ def run_job(  # noqa: C901, PLR0912, PLR0915 - one owned cold-start allocation
                             invocation,
                             startup=startup,
                             grace=grace,
+                            resolved_execution_config_map=resolved_execution_config_map,
                             node_selectors=node_selectors,
                             tolerations=tolerations,
                             runtime_tls_secret=tls_secret_name,
@@ -528,6 +610,24 @@ def run_job(  # noqa: C901, PLR0912, PLR0915 - one owned cold-start allocation
                     )
                     job_owned = True
                     job_uid = str(job.metadata.uid) if job.metadata and job.metadata.uid else None
+                    if resolved_execution_config_map is not None and job_uid is not None:
+                        api.patch_namespaced_config_map(
+                            resolved_execution_config_map,
+                            namespace,
+                            {
+                                "metadata": {
+                                    "ownerReferences": [
+                                        {
+                                            "apiVersion": "batch/v1",
+                                            "kind": "Job",
+                                            "name": name,
+                                            "uid": job_uid,
+                                        }
+                                    ]
+                                }
+                            },
+                            _request_timeout=15,
+                        )
                     on_resource(name, job_uid, "pending", None)
                     if job_uid is None:
                         message = "Kubernetes Job response did not include an owner UID for its TLS Secret"
@@ -681,6 +781,7 @@ def run_job(  # noqa: C901, PLR0912, PLR0915 - one owned cold-start allocation
                                 grace=grace,
                                 on_execute_submitted=mark_submitted,
                                 credential_handler=credential_handler,
+                                host_handler=host_handler,
                                 log_sink=log_sink,
                             )
                             on_result(frame)
@@ -816,6 +917,45 @@ def run_job(  # noqa: C901, PLR0912, PLR0915 - one owned cold-start allocation
                     progress({"version": 1, "kind": "progress", "event": "cleanup_deferred", "data": {"job": name}})
                 if job_owned and deleted:
                     cleanup_status = "complete"
+                if resolved_execution_config_map_owned and (deleted or not job_may_exist):
+                    try:
+                        api.delete_namespaced_config_map(
+                            resolved_execution_config_map,
+                            namespace,
+                            _request_timeout=15,
+                        )
+                    except ApiException as exc:
+                        if exc.status != HTTPStatus.NOT_FOUND:
+                            cleanup_status = "failed"
+                            cleanup_error = "Resolved execution ConfigMap cleanup failed"
+                            progress(
+                                {
+                                    "version": 1,
+                                    "kind": "progress",
+                                    "event": "cleanup_failed",
+                                    "data": {"config_map": resolved_execution_config_map},
+                                }
+                            )
+                    except Exception:  # noqa: BLE001 - cleanup must not hide the execution result
+                        cleanup_status = "failed"
+                        cleanup_error = "Resolved execution ConfigMap cleanup failed"
+                        progress(
+                            {
+                                "version": 1,
+                                "kind": "progress",
+                                "event": "cleanup_failed",
+                                "data": {"config_map": resolved_execution_config_map},
+                            }
+                        )
+                elif resolved_execution_config_map_owned:
+                    progress(
+                        {
+                            "version": 1,
+                            "kind": "progress",
+                            "event": "cleanup_deferred",
+                            "data": {"config_map": resolved_execution_config_map},
+                        }
+                    )
                 if tls_secret_created and deleted:
                     try:
                         api.delete_namespaced_secret(tls_secret_name, namespace, _request_timeout=15)

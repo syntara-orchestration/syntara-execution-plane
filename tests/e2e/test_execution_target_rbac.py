@@ -31,6 +31,7 @@ def test_dispatcher_role_matches_vanilla_k8s_transport() -> None:
     assert rules == {
         (("",), ("pods",), ("list",)),
         (("",), ("pods/portforward",), ("get", "create")),
+        (("",), ("configmaps",), ("create", "get", "patch", "delete")),
         (("batch",), ("jobs",), ("create", "get", "delete")),
         (("",), ("secrets",), ("create", "delete")),
         (("networking.k8s.io",), ("networkpolicies",), ("create", "get", "list", "patch", "delete")),

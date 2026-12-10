@@ -57,7 +57,7 @@ def _command_schemas(
         command["properties"]["command_revision"]["const"] = definition.revision
         command["properties"]["payload"] = references[definition.payload_schema, "validation"]
         schemas[name] = command
-        if definition not in outbound:
+        if not definition.outbound or definition.command_type == completion.command_type:
             mapping[definition.command_type] = _ref(name)
     completion_ref = mapping.pop(completion.command_type)
     schemas["Command"] = {
@@ -71,6 +71,26 @@ def _command_schemas(
     completion_envelope["description"] = "Work completion sent to the configured caller's command ingress."
     completion_envelope["properties"]["command"] = {"$ref": completion_ref}
     schemas["CompletionMessageEnvelope"] = completion_envelope
+    partial_result = next(
+        definition for definition in outbound if definition.command_type == "work.execute.partial_result"
+    )
+    partial_result_name = (
+        f"{partial_result.payload_schema.__name__.removesuffix('Command')}CommandV{partial_result.revision}"
+    )
+    partial_result_envelope = deepcopy(schemas["MessageEnvelope"])
+    partial_result_envelope["title"] = "PartialResultMessageEnvelope"
+    partial_result_envelope["description"] = "Non-terminal workload snapshot sent to the configured caller."
+    partial_result_envelope["properties"]["command"] = {"$ref": _ref(partial_result_name)}
+    schemas["PartialResultMessageEnvelope"] = partial_result_envelope
+    agent_operation = next(definition for definition in outbound if definition.command_type == "agent.operation")
+    agent_operation_name = (
+        f"{agent_operation.payload_schema.__name__.removesuffix('Command')}CommandV{agent_operation.revision}"
+    )
+    agent_operation_envelope = deepcopy(schemas["MessageEnvelope"])
+    agent_operation_envelope["title"] = "AgentOperationMessageEnvelope"
+    agent_operation_envelope["description"] = "Agent host operation sent to the configured AO callback."
+    agent_operation_envelope["properties"]["command"] = {"$ref": _ref(agent_operation_name)}
+    schemas["AgentOperationMessageEnvelope"] = agent_operation_envelope
     return schemas
 
 
@@ -95,7 +115,7 @@ def configure_command_openapi(
     capabilities: CapabilitiesRead,
     outbound: list[CommandDefinition],
 ) -> None:
-    """Add reusable command components and the outbound completion webhook to OpenAPI."""
+    """Add reusable command components and the outbound callback webhooks to OpenAPI."""
     incoming = [
         catalog.definition(kind, revision)
         for kind, revisions in capabilities.commands.items()
@@ -127,6 +147,48 @@ def configure_command_openapi(
                     "responses": {
                         "2XX": {
                             "description": "The completion command was handled.",
+                            "content": {"application/json": {"schema": {"$ref": _ref("TransportReceipt")}}},
+                        },
+                    },
+                },
+            },
+            "work.execute.partial_result": {
+                "post": {
+                    "summary": "Notify the caller of a non-terminal partial-result snapshot",
+                    "description": (
+                        "EP sends this best-effort command to EP_COMPLETION_CALLBACK_URL. "
+                        "The caller acknowledges it with a receipt containing the same message_id."
+                    ),
+                    "operationId": "notify_work_partial_result",
+                    "requestBody": {
+                        "required": True,
+                        "content": {
+                            "application/json": {"schema": {"$ref": _ref(names["PartialResultMessageEnvelope"])}}
+                        },
+                    },
+                    "responses": {
+                        "2XX": {
+                            "description": "The partial-result command was handled.",
+                            "content": {"application/json": {"schema": {"$ref": _ref("TransportReceipt")}}},
+                        },
+                    },
+                },
+            },
+            "agent.operation": {
+                "post": {
+                    "summary": "Request one agent host operation",
+                    "description": "EP sends this command to the configured AO callback. "
+                    "AO acknowledges it with a correlated agent-operation receipt.",
+                    "operationId": "notify_agent_operation",
+                    "requestBody": {
+                        "required": True,
+                        "content": {
+                            "application/json": {"schema": {"$ref": _ref(names["AgentOperationMessageEnvelope"])}}
+                        },
+                    },
+                    "responses": {
+                        "2XX": {
+                            "description": "The agent host operation was handled.",
                             "content": {"application/json": {"schema": {"$ref": _ref("TransportReceipt")}}},
                         },
                     },

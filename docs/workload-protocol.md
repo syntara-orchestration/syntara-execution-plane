@@ -46,6 +46,7 @@ Its invocation contains:
     "environment": {"GREETING": "hello"}
   },
   "credential_bindings": [],
+  "resolved_execution": null,
   "timeout_seconds": 60
 }
 ```
@@ -57,6 +58,14 @@ attempt has an ID of `<work UUID>-<claim generation>`. The Kubernetes transport
 passes that attempt ID to the SDK as `invocation_id` and uses it to name and
 label the attempt's resources. Claim generations also fence worker updates so
 a stale worker cannot modify a newer attempt.
+
+Custom-runner invocations may include `resolved_execution`, containing the exact
+compiled step revision, identity, entry point, ABI, and schema digests. EP checks
+that its revision matches `step_revision_id`, writes the SDK's camel-case
+resolved-execution document into an immutable ConfigMap, and mounts it read-only
+at `/run/syntara/resolved.json`. EP sets `SYNTARA_RESOLVED_EXECUTION` to that
+path. The ConfigMap is labeled and cleaned up with the attempt. This metadata is
+separate from step inputs and credentials.
 
 Script environment variables are ordinary inputs. Optional `credential_bindings`
 map `credential_recipe_id` to an AO `credential_ref` UUID. EP accepts up to 16
@@ -100,8 +109,20 @@ Runtime Failure events are separate from deliberate failed Results. Errors
 after Execute may have been submitted never cause automatic replay. A lost
 terminal outcome requires reconciliation. Results are persisted before cleanup.
 
+The SDK PR for partial-result progress adds an optional `partial_result` to an
+ordinary progress event and advances the runtime ABI to
+`syntara.container/v1alpha2`. EP forwards each validated snapshot as the
+non-terminal `work.execute.partial_result` callback; it does not persist the
+snapshot or change the WorkItem result/status. These callbacks are bounded,
+in-memory, best-effort deliveries, so Syntara must accept missing, duplicate,
+out-of-order, or late snapshots and keep them separate from the terminal result.
+The SDK/contracts dependency pin must move to a release containing the PR
+before workloads can negotiate the new ABI and emit partial results.
+
 Workload images implement `syntara.container.v1alpha1.ContainerService` for
-scripts and other plugin workloads.
+scripts and other plugin workloads. SDK `0.1.0a8` requires the runtime ABI
+`syntara.container/v1alpha2` in the health handshake; the protobuf service
+path remains at `v1alpha1`. Workload images must use a compatible SDK release.
 
 ## Test workload
 
