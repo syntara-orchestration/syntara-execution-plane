@@ -198,3 +198,21 @@ def test_credential_resolution_contract_hides_value_and_receipt_correlates_resul
         CredentialResolveClusterCommandResult(credential={})
     with pytest.raises(ValidationError, match="credential"):
         CredentialResolveClusterCommandResult(credential={"bearer_token": "x" * 65537})
+
+
+def test_agent_operation_contract_hides_payload_and_result():
+    from execution_plane_client.commands.agent import AgentOperation, AgentOperationCommandResult
+
+    operation = AgentOperation(
+        work_item_id=uuid4(),
+        agent_invocation_id=uuid4(),
+        attempt_id="attempt-1",
+        step_revision_id="agent.v1",
+        operation="agent.model.turn",
+        request_id="request-1",
+        payload={"prompt": "secret-prompt"},
+    )
+    result = AgentOperationCommandResult(request_id="request-1", result={"content": "secret-response"})
+
+    assert "secret-prompt" not in repr(operation)
+    assert "secret-response" not in repr(result)
