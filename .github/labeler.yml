@@ -1,0 +1,28 @@
+---
+execution-plane:
+  - changed-files:
+      - any-glob-to-any-file:
+          - 'src/execution_plane/**'
+          - 'tests/**'
+          - 'pyproject.toml'
+          - 'uv.lock'
+          - 'Makefile'
+execution-plane-client:
+  - changed-files:
+      - any-glob-to-any-file:
+          - 'src/execution_plane_client/**'
+          - 'openapi.yaml'
+ci:
+  - changed-files:
+      - any-glob-to-any-file:
+          - '.github/**'
+          - 'scripts/**'
+          - 'tools/**'
+          - '.pre-commit-config.yaml'
+deployment:
+  - changed-files:
+      - any-glob-to-any-file:
+          - 'deploy/**'
+          - 'compose.yaml'
+          - 'Containerfile'
+          - 'rpms*.yaml'
