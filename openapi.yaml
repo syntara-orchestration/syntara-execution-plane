@@ -1199,6 +1199,54 @@ components:
       - cancelled
       title: WorkItemStatus
       description: Lifecycle states of a dispatched work item.
+    AgentOperation:
+      properties:
+        work_item_id:
+          type: string
+          format: uuid
+          title: Work Item Id
+        agent_invocation_id:
+          type: string
+          format: uuid
+          title: Agent Invocation Id
+        attempt_id:
+          type: string
+          maxLength: 300
+          minLength: 1
+          title: Attempt Id
+        step_revision_id:
+          type: string
+          maxLength: 256
+          minLength: 1
+          pattern: ^[A-Za-z0-9._:-]+$
+          title: Step Revision Id
+        operation:
+          type: string
+          enum:
+          - agent.model.turn
+          - agent.mcp.call
+          title: Operation
+        request_id:
+          type: string
+          maxLength: 256
+          minLength: 1
+          title: Request Id
+        payload:
+          additionalProperties: true
+          type: object
+          title: Payload
+      additionalProperties: false
+      type: object
+      required:
+      - work_item_id
+      - agent_invocation_id
+      - attempt_id
+      - step_revision_id
+      - operation
+      - request_id
+      - payload
+      title: AgentOperation
+      description: One workload host callback, correlated to its active EP attempt.
     ClusterDelete:
       properties:
         resource_id:
@@ -2476,6 +2524,66 @@ components:
       - occurred_at
       title: CompletionCommandV1
       description: One versioned operation; participants persist only its domain effects.
+    AgentOperationCommandV1:
+      properties:
+        command_type:
+          type: string
+          const: agent.operation
+          pattern: ^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$
+          title: Command Type
+          description: Operation to perform; selects the payload contract.
+        command_revision:
+          type: integer
+          const: 1
+          exclusiveMinimum: 0.0
+          title: Command Revision
+          description: Version of this operation's payload contract, not a resource
+            revision.
+        payload:
+          $ref: '#/components/schemas/AgentOperation'
+        occurred_at:
+          type: string
+          format: date-time
+          title: Occurred At
+      additionalProperties: false
+      type: object
+      required:
+      - command_type
+      - command_revision
+      - payload
+      - occurred_at
+      title: AgentOperationCommandV1
+      description: One versioned operation; participants persist only its domain effects.
+    PartialResultCommandV1:
+      properties:
+        command_type:
+          type: string
+          const: work.execute.partial_result
+          pattern: ^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$
+          title: Command Type
+          description: Operation to perform; selects the payload contract.
+        command_revision:
+          type: integer
+          const: 1
+          exclusiveMinimum: 0.0
+          title: Command Revision
+          description: Version of this operation's payload contract, not a resource
+            revision.
+        payload:
+          $ref: '#/components/schemas/PartialResult'
+        occurred_at:
+          type: string
+          format: date-time
+          title: Occurred At
+      additionalProperties: false
+      type: object
+      required:
+      - command_type
+      - command_revision
+      - payload
+      - occurred_at
+      title: PartialResultCommandV1
+      description: One versioned operation; participants persist only its domain effects.
     CredentialResolveClusterCommandV1:
       properties:
         command_type:
@@ -2535,36 +2643,6 @@ components:
       - payload
       - occurred_at
       title: CredentialResolveWorkloadCommandV1
-      description: One versioned operation; participants persist only its domain effects.
-    PartialResultCommandV1:
-      properties:
-        command_type:
-          type: string
-          const: work.execute.partial_result
-          pattern: ^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$
-          title: Command Type
-          description: Operation to perform; selects the payload contract.
-        command_revision:
-          type: integer
-          const: 1
-          exclusiveMinimum: 0.0
-          title: Command Revision
-          description: Version of this operation's payload contract, not a resource
-            revision.
-        payload:
-          $ref: '#/components/schemas/PartialResult'
-        occurred_at:
-          type: string
-          format: date-time
-          title: Occurred At
-      additionalProperties: false
-      type: object
-      required:
-      - command_type
-      - command_revision
-      - payload
-      - occurred_at
-      title: PartialResultCommandV1
       description: One versioned operation; participants persist only its domain effects.
     CompletionMessageEnvelope:
       properties:
@@ -2656,6 +2734,51 @@ components:
       - command
       title: PartialResultMessageEnvelope
       description: Non-terminal workload snapshot sent to the configured caller.
+    AgentOperationMessageEnvelope:
+      properties:
+        message_id:
+          type: string
+          format: uuid
+          title: Message Id
+          description: UUID assigned by the sender to this delivery message and echoed
+            in its transport receipt. It does not identify a work item or deduplicate
+            submissions; resource IDs in the payload do that.
+        message_type:
+          type: string
+          const: command.submit
+          title: Message Type
+          default: command.submit
+        sequence:
+          type: integer
+          minimum: 0.0
+          title: Sequence
+          default: 0
+        source_id:
+          type: string
+          maxLength: 255
+          minLength: 1
+          pattern: ^[A-Za-z0-9_.:@/-]+$
+          title: Source Id
+        destination_id:
+          type: string
+          maxLength: 255
+          minLength: 1
+          pattern: ^[A-Za-z0-9_.:@/-]+$
+          title: Destination Id
+        scope:
+          $ref: '#/components/schemas/CommandScope'
+        command:
+          $ref: '#/components/schemas/AgentOperationCommandV1'
+      additionalProperties: false
+      type: object
+      required:
+      - message_id
+      - source_id
+      - destination_id
+      - scope
+      - command
+      title: AgentOperationMessageEnvelope
+      description: Agent host operation sent to the configured AO callback.
   securitySchemes:
     HTTPBearer:
       type: http
@@ -2695,6 +2818,25 @@ webhooks:
       responses:
         2XX:
           description: The partial-result command was handled.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransportReceipt'
+  agent.operation:
+    post:
+      summary: Request one agent host operation
+      description: EP sends this command to the configured AO callback. AO acknowledges
+        it with a correlated agent-operation receipt.
+      operationId: notify_agent_operation
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AgentOperationMessageEnvelope'
+      responses:
+        2XX:
+          description: The agent host operation was handled.
           content:
             application/json:
               schema:
