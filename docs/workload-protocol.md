@@ -67,7 +67,7 @@ request against the active invocation and attempt, and resolves approved recipes
 by sending a `credential.resolve.workload` command to AO with the work item and its
 stored `runtime_context` for loop-aware correlation. It discards late responses
 from the syntara API after cancellation
-or deadline expiry by the SDK, bounds concurrent reads, maps callback failures to 
+or deadline expiry by the SDK, bounds concurrent reads, maps callback failures to
 safe `unavailable` errors, and neither caches nor persists credential documents.
 
 ## Runtime gRPC transport

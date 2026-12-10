@@ -2,14 +2,78 @@ name: CI
 
 on:
   pull_request:
+    branches:
+      [devel, early-access, 'feature/*', 'feature/**/*', 'feat/*', 'feat/**/*']
+  merge_group:
+    branches: [devel, early-access]
   push:
-    branches: [devel]
+    branches: [devel, early-access]
+
+concurrency:
+  group: ci-${{ github.head_ref || github.run_id }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
+  pull-requests: read
 
 jobs:
+  changes:
+    name: Detect changes
+    runs-on: ubuntu-24.04
+    outputs:
+      code: ${{ steps.check.outputs.code }}
+      openapi: ${{ steps.check.outputs.openapi }}
+      requirements: ${{ steps.check.outputs.requirements }}
+      kubernetes: ${{ steps.check.outputs.kubernetes }}
+    steps:
+      - name: Detect changed files
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+
+          if [[ "${{ github.event_name }}" != "pull_request" ]]; then
+            for output in code openapi requirements kubernetes; do
+              echo "$output=true" >> "$GITHUB_OUTPUT"
+            done
+            exit 0
+          fi
+
+          files="$(gh api "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files" --paginate --jq '.[].filename')"
+          if [[ -z "$files" ]]; then
+            echo "::warning::No files returned by GitHub; running all CI checks"
+            for output in code openapi requirements kubernetes; do
+              echo "$output=true" >> "$GITHUB_OUTPUT"
+            done
+            exit 0
+          fi
+
+          if grep -Eq '^(src|tests)/.*\.py$|^pyproject\.toml$|^uv\.lock$|^requirements.*\.txt$|^\.github/(actions|workflows/ci\.yml)' <<< "$files"; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "code=false" >> "$GITHUB_OUTPUT"
+          fi
+          if grep -Eq '^openapi\.yaml$|^src/.*\.py$|^\.github/workflows/openapi-breaking-changes.*\.yml$' <<< "$files"; then
+            echo "openapi=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "openapi=false" >> "$GITHUB_OUTPUT"
+          fi
+          if grep -Eq '^(pyproject\.toml|uv\.lock|requirements.*\.txt)$|^\.github/workflows/ci\.yml$' <<< "$files"; then
+            echo "requirements=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "requirements=false" >> "$GITHUB_OUTPUT"
+          fi
+          if grep -Eq '^(src|tests)/.*\.py$|^deploy/|^compose\.yaml$|^\.github/actions/' <<< "$files"; then
+            echo "kubernetes=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "kubernetes=false" >> "$GITHUB_OUTPUT"
+          fi
+
   lint-types-unit:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -41,6 +105,8 @@ jobs:
   # Regenerates openapi.yaml and fails if the committed file differs.
   # To fix: run `uv run python -m tools.export_openapi` and commit the result.
   openapi-drift:
+    needs: changes
+    if: needs.changes.outputs.openapi == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -66,6 +132,8 @@ jobs:
   # Regenerates the pinned Python requirements and fails if they differ.
   # To fix: run `make sync-requirements` and commit the result.
   requirements-drift:
+    needs: changes
+    if: needs.changes.outputs.requirements == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -88,9 +156,74 @@ jobs:
             exit 1
           fi
 
+  # Blocking OpenAPI gate. The separate OpenAPI workflow provides fast PR
+  # comments; this job is what the composite required check depends on.
+  openapi-breaking-changes:
+    name: OpenAPI breaking changes
+    needs: changes
+    if: needs.changes.outputs.openapi == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Fetch pull-request base
+        if: github.event_name != 'merge_group'
+        run: git fetch origin ${{ github.base_ref }}
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: 0.12.3
+          enable-cache: true
+          prune-cache: true
+
+      - name: Resolve pull-request labels
+        if: github.event_name != 'merge_group'
+        id: pr-labels
+        env:
+          PR_LABELS_FROM_EVENT: ${{ github.event_name == 'pull_request' && toJSON(github.event.pull_request.labels.*.name) || '[]' }}
+        run: |
+          labels="$(jq -c . <<< "$PR_LABELS_FROM_EVENT")"
+          printf 'labels=%s\n' "$labels" >> "$GITHUB_OUTPUT"
+
+      - name: Resolve merge-group pull-request labels
+        if: github.event_name == 'merge_group'
+        id: merge-group-pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MERGE_GROUP_HEAD_REF: ${{ github.event.merge_group.head_ref }}
+          MERGE_GROUP_BASE_REF: ${{ github.event.merge_group.base_ref }}
+        run: ./scripts/openapi/resolve-merge-group-pr-labels.py
+
+      - name: Check pull-request OpenAPI breaking changes
+        if: github.event_name != 'merge_group'
+        run: make check-openapi-breaking OPENAPI_BASE_REF="origin/${{ github.base_ref }}"
+        env:
+          OPENAPI_PR_LABELS: ${{ steps.pr-labels.outputs.labels }}
+
+      - name: Check merge-group OpenAPI breaking changes
+        if: github.event_name == 'merge_group'
+        env:
+          MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha || '' }}
+          MERGE_GROUP_HEAD_SHA: ${{ github.event.merge_group.head_sha || '' }}
+          OPENAPI_PR_LABELS: ${{ steps.merge-group-pr.outputs.labels }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$MERGE_GROUP_HEAD_SHA"
+          git cat-file -e "${MERGE_GROUP_BASE_SHA}^{commit}"
+          make check-openapi-breaking OPENAPI_BASE_REF="$MERGE_GROUP_BASE_SHA"
+
   # Runs the PostgreSQL persistence tests against a real database.
   # No Kubernetes cluster required.
   test-integration-postgres:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
@@ -137,6 +270,8 @@ jobs:
   # live kind (Kubernetes-in-Docker) cluster. Kept as a separate job so the
   # postgres-only check above stays fast and clearly labelled.
   test-integration-postgres-kind:
+    needs: changes
+    if: needs.changes.outputs.kubernetes == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
@@ -345,3 +480,144 @@ jobs:
             -Dsonar.pullrequest.key=${{ github.event.pull_request.number }}
             -Dsonar.pullrequest.branch=${{ github.event.pull_request.head.ref }}
             -Dsonar.pullrequest.base=${{ github.event.pull_request.base.ref }}
+
+  shared-checks-gate:
+    name: Shared checks gate
+    if: github.event_name != 'push'
+    permissions:
+      checks: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Wait for shared checks
+        uses: actions/github-script@373c709c69115d41ff229c7e5df9f8788daa9553 # v9
+        with:
+          script: |
+            const sha = context.payload.pull_request?.head?.sha ?? context.sha;
+            const required = context.eventName === 'pull_request'
+              ? ['Pre-commit', 'No Jira references', 'PR title', 'PR description']
+              : ['Pre-commit'];
+            const timeout = 15 * 60 * 1000;
+            const interval = 30 * 1000;
+            const start = Date.now();
+
+            while (Date.now() - start < timeout) {
+              const results = [];
+              for (const checkName of required) {
+                const { data } = await github.rest.checks.listForRef({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  ref: sha,
+                  check_name: checkName,
+                  per_page: 1,
+                });
+                results.push({ name: checkName, run: data.check_runs[0] });
+              }
+
+              const failed = results.find(result =>
+                result.run?.status === 'completed' &&
+                !['success', 'neutral', 'skipped'].includes(result.run.conclusion)
+              );
+              if (failed) {
+                core.setFailed(`${failed.name} failed (${failed.run.conclusion}): ${failed.run.html_url}`);
+                return;
+              }
+
+              const allPassed = results.every(result =>
+                result.run?.status === 'completed' &&
+                ['success', 'neutral', 'skipped'].includes(result.run.conclusion)
+              );
+              if (allPassed) {
+                console.log(`All shared checks passed: ${required.join(', ')}`);
+                return;
+              }
+
+              const summary = results.map(result => {
+                if (!result.run) return `${result.name}: not started`;
+                return `${result.name}: ${result.run.status}`;
+              }).join(', ');
+              console.log(`${summary} (${Math.round((Date.now() - start) / 1000)}s elapsed)`);
+              await new Promise(resolve => setTimeout(resolve, interval));
+            }
+            core.setFailed(`Timed out waiting for shared checks: ${required.join(', ')}`);
+
+  konflux-backend-gate:
+    name: Konflux gate
+    if: github.event_name == 'pull_request'
+    permissions:
+      checks: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/konflux-gate
+        with:
+          check-name: 'Red Hat Konflux / conforma-on-pull-request-{branch} / ansible-automation-orchestrator-execution-plane-{branch}'
+          pipeline-check-name: 'Konflux kflux-prd-rh03 / ansible-automation-orchestrator-execution-plane-{branch}-on-pull-request'
+          timeout-minutes: '85'
+
+  konflux-api-tests-gate:
+    name: Konflux API tests gate
+    if: github.event_name == 'pull_request'
+    permissions:
+      checks: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/konflux-gate
+        with:
+          check-name: 'Konflux kflux-prd-rh03 / automation-orchestrator-api-tests-{branch}-pull-request'
+          timeout-minutes: '115'
+
+  snyk-sast:
+    permissions:
+      contents: read
+      security-events: write
+    uses: ./.github/workflows/sast-snyk.yml
+    secrets:
+      SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+
+  snyk-sca:
+    permissions:
+      contents: read
+      security-events: write
+      pull-requests: read
+    uses: ./.github/workflows/sca-snyk.yml
+    secrets:
+      SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+
+  required-checks:
+    name: (Execution Plane) Required Checks
+    runs-on: ubuntu-24.04
+    needs:
+      - changes
+      - lint-types-unit
+      - openapi-drift
+      - openapi-breaking-changes
+      - requirements-drift
+      - test-integration-postgres
+      - test-integration-postgres-kind
+      - konflux-backend-gate
+      - konflux-api-tests-gate
+      - shared-checks-gate
+      - snyk-sast
+      - snyk-sca
+    if: always()
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check required jobs
+        run: |
+          python tools/ci/check_required_jobs.py \
+            "changes:${{ needs.changes.result }}" \
+            "lint-types-unit:${{ needs.lint-types-unit.result }}" \
+            "openapi-drift:${{ needs.openapi-drift.result }}" \
+            "openapi-breaking-changes:${{ needs.openapi-breaking-changes.result }}" \
+            "requirements-drift:${{ needs.requirements-drift.result }}" \
+            "test-integration-postgres:${{ needs.test-integration-postgres.result }}" \
+            "test-integration-postgres-kind:${{ needs.test-integration-postgres-kind.result }}" \
+            "konflux-backend-gate:${{ needs.konflux-backend-gate.result }}" \
+            "konflux-api-tests-gate:${{ needs.konflux-api-tests-gate.result }}" \
+            "shared-checks-gate:${{ needs.shared-checks-gate.result }}" \
+            "snyk-sast:${{ needs.snyk-sast.result }}" \
+            "snyk-sca:${{ needs.snyk-sca.result }}"

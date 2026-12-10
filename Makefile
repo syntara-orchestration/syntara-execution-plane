@@ -1,12 +1,14 @@
-.PHONY: install test test-coverage coverage-combine test-integration lint format typecheck openapi migrate image secrets certs setup compose-up compose-down generate-token kind-target submit-work sync-requirements sync-rpms-lock-yaml
+.PHONY: install test test-coverage coverage-combine test-integration lint format typecheck openapi check-openapi-breaking check-openapi-breaking-pre-commit check-openapi-contracts check-openapi migrate image secrets certs setup compose-up compose-down generate-token kind-target submit-work sync-requirements sync-rpms-lock-yaml
 
 TEST_ARGS ?= --ignore=tests/integration
 COVERAGE_FILES ?= coverage-artifacts/*/.coverage
 JUNIT_FILES ?= coverage-artifacts/*/pytest-results.xml
 KIND_ARGS ?=
+OPENAPI_BASE_REF ?= origin/devel
 
 install:
 	uv sync --locked --all-groups
+	uv run pre-commit install --hook-type commit-msg
 
 test:
 	uv run pytest
@@ -35,6 +37,51 @@ typecheck:
 
 openapi:
 	uv run python -m tools.export_openapi
+
+.PHONY: check-openapi-breaking
+check-openapi-breaking:
+	@echo "Checking OpenAPI spec for breaking changes..."
+	@if ! command -v oasdiff &> /dev/null; then \
+		echo "Installing oasdiff..."; \
+		./scripts/openapi/install-oasdiff.sh; \
+	fi
+	@PR_LABELS_TEXT="$${PR_LABELS:-$${OPENAPI_PR_LABELS:-}}"; \
+	if [ -n "$$PR_LABELS_TEXT" ]; then \
+		uv run ./scripts/openapi/check-breaking-changes.py \
+			--base $(OPENAPI_BASE_REF) \
+			--head HEAD \
+			--format text \
+			--pr-labels "$$PR_LABELS_TEXT"; \
+	else \
+		uv run ./scripts/openapi/check-breaking-changes.py \
+			--base $(OPENAPI_BASE_REF) \
+			--head HEAD \
+			--format text; \
+	fi
+	@echo "OpenAPI breaking changes check complete"
+
+.PHONY: check-openapi-breaking-pre-commit
+check-openapi-breaking-pre-commit:
+	@BASE_REF=""; \
+	if git rev-parse --verify $(OPENAPI_BASE_REF) >/dev/null 2>&1; then \
+		BASE_REF="$(OPENAPI_BASE_REF)"; \
+	elif git rev-parse --verify origin/$(OPENAPI_BASE_REF) >/dev/null 2>&1; then \
+		BASE_REF="origin/$(OPENAPI_BASE_REF)"; \
+	fi; \
+	if [ -n "$$BASE_REF" ] && git diff --quiet "$$BASE_REF" -- openapi.yaml 2>/dev/null; then \
+		echo "OpenAPI spec unchanged vs $$BASE_REF, skipping breaking changes check"; \
+		exit 0; \
+	fi; \
+	if [ -z "$$BASE_REF" ]; then \
+		BASE_REF="$(OPENAPI_BASE_REF)"; \
+	fi; \
+	$(MAKE) check-openapi-breaking OPENAPI_BASE_REF="$$BASE_REF"
+
+.PHONY: check-openapi-contracts
+check-openapi-contracts:
+	@echo "Checking whether client contracts need regeneration..."
+	@uv run ./scripts/openapi/check-contract-regeneration.py \
+		--changed-files-from $(OPENAPI_BASE_REF)
 
 # Fully pinned, hashed lockfiles for Cachi2/Hermeto pip prefetch.
 # Konflux does not read uv.lock; keep these in sync after dependency changes.
