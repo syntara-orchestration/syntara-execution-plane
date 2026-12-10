@@ -1,0 +1,33 @@
+# Execution Plane — Code Owners
+# https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners
+
+# Default owner so every new path remains reviewable.
+* @syntara-orchestration/syntara-backend
+
+# Backend service and tests
+/src/ @syntara-orchestration/syntara-backend
+/tests/ @syntara-orchestration/syntara-backend
+/pyproject.toml @syntara-orchestration/syntara-backend
+/uv.lock @syntara-orchestration/syntara-backend
+/Makefile @syntara-orchestration/syntara-backend
+
+# CI and repository automation need CI-stability review.
+/.github/scripts/ @syntara-orchestration/syntara-ci-stability
+/.github/workflows/ @syntara-orchestration/syntara-ci-stability
+/.github/actions/ @syntara-orchestration/syntara-ci-stability
+/.github/actionlint.yaml @syntara-orchestration/syntara-ci-stability
+/.github/dependabot.yml @syntara-orchestration/syntara-ci-stability
+/.github/labeler.yml @syntara-orchestration/syntara-ci-stability
+/.pre-commit-config.yaml @syntara-orchestration/syntara-ci-stability
+
+# Deployment and packaging automation.
+/Containerfile @syntara-orchestration/release-team
+/rpms.in.yaml @syntara-orchestration/release-team
+/rpms.lock.yaml @syntara-orchestration/release-team
+/tools/hermeto/ @syntara-orchestration/release-team
+
+# Governance and architecture decisions require lead review.
+/.github/CODEOWNERS @syntara-orchestration/syntara-leads
+/.github/AI_AGENT_POLICY.md @syntara-orchestration/syntara-leads
+/.github/AI_POLICY.md @syntara-orchestration/syntara-leads
+/LICENSE @syntara-orchestration/syntara-leads

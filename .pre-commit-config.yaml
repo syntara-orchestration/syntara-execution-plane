@@ -1,0 +1,78 @@
+---
+ci:
+  autofix_prs: false
+  autoupdate_schedule: weekly
+  submodules: false
+
+exclude: ^htmlcov/|\.vite-temp/|^pytest-results\.xml$
+
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: 3e8a8703264a2f4a69428a0aa4dcb512790b2c8c # v6.0.0
+    hooks:
+      - id: trailing-whitespace
+        args: [--markdown-linebreak-ext=md]
+      - id: end-of-file-fixer
+      - id: check-merge-conflict
+      - id: check-case-conflict
+      - id: check-added-large-files
+        args: [--maxkb=500]
+      - id: check-json
+        exclude: tsconfig.*\.json$
+      - id: check-toml
+      - id: check-yaml
+        args: [--unsafe]
+      - id: mixed-line-ending
+        args: [--fix=lf]
+
+  - repo: https://github.com/compilerla/conventional-pre-commit
+    rev: 91ab4bf57e58b32adf1a122681f6ebe164d081c8 # v4.4.0 (annotated-tag commit)
+    hooks:
+      - id: conventional-pre-commit
+        stages: [commit-msg]
+        args: [--verbose]
+
+  - repo: local
+    hooks:
+      - id: python-ruff
+        name: 'python: ruff lint'
+        entry: uv run ruff check src tests
+        language: system
+        pass_filenames: false
+        files: ^(src|tests)/.*\.py$
+
+      - id: python-ruff-format
+        name: 'python: ruff format'
+        entry: uv run ruff format --check src tests
+        language: system
+        pass_filenames: false
+        files: ^(src|tests)/.*\.py$
+
+      - id: python-types
+        name: 'python: mypy'
+        entry: uv run mypy --strict src
+        language: system
+        pass_filenames: false
+        files: ^(src|tests)/.*\.py$
+        require_serial: true
+
+      - id: sync-requirements
+        name: 'python: sync requirements'
+        entry: make sync-requirements
+        language: system
+        pass_filenames: false
+        files: ^(pyproject\.toml|uv\.lock|requirements.*\.txt)$
+
+      - id: openapi-drift
+        name: 'openapi: ensure generated spec is current'
+        entry: make openapi
+        language: system
+        pass_filenames: false
+        files: ^(openapi\.yaml|src/execution_plane/.*\.py|tools/export_openapi\.py)$
+
+      - id: openapi-breaking
+        name: 'openapi: check breaking changes'
+        entry: make check-openapi-breaking-pre-commit
+        language: system
+        pass_filenames: false
+        files: ^openapi\.yaml$
