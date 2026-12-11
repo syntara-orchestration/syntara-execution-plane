@@ -222,7 +222,7 @@ async def _dispatch_item(
     assert assigned.execution_target_id is not None
 
     attempt_id = f"{assigned.id}-{assigned.claim_generation}"
-    job_name = "syntara-node-" + hashlib.sha256(attempt_id.encode()).hexdigest()[:32]
+    job_name = "ep-node-" + hashlib.sha256(attempt_id.encode()).hexdigest()[:32]
     return _DispatchedItem(item, assigned, job_name, worker_managers)
 
 
