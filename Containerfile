@@ -45,7 +45,7 @@ RUN if [ -n "${PIP_FIND_LINKS:-}" ]; then \
         uv sync --frozen --no-dev --no-editable; \
     fi
 
-FROM registry.access.redhat.com/ubi9/ubi-minimal:latest@sha256:2d4c4551af6831dcd26bbf86108c4385de5183ec8fe6b5868f6f9640fe47f4ed AS runtime
+FROM registry.access.redhat.com/ubi9/ubi-minimal:latest@sha256:969c614c9128a36df6652a1b2a4e8cd20f3bb8ee0e95b4a2942389d374e82d74 AS runtime
 
 ARG PRODUCT_VERSION="2026.8"
 ARG RELEASE="1"
