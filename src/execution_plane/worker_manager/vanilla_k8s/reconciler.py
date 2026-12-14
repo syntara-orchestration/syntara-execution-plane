@@ -82,7 +82,10 @@ def _reconcile_target(config_values: dict[str, str], namespace: str) -> list[tup
                 if metadata is None or not metadata.name or not metadata.labels:
                     continue
                 resource_name = metadata.name.removesuffix("-network")
-                if not resource_name.startswith("syntara-node-"):
+                # Workload names were renamed from "syntara-node-" to
+                # "ep-node-". Resources created before the rename must stay
+                # collectable, so both prefixes match.
+                if not resource_name.startswith(("syntara-node-", "ep-node-")):
                     continue
                 created_at = metadata.creation_timestamp
                 if created_at is None or datetime.now(UTC) - created_at < _ORPHAN_GRACE:

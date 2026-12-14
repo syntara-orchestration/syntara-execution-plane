@@ -1,0 +1,64 @@
+---
+name: OpenAPI Breaking Changes Comment
+
+on:
+  workflow_run:
+    workflows: ["OpenAPI Breaking Changes"]
+    types: [completed]
+
+jobs:
+  comment:
+    name: OpenAPI Breaking Changes Comment
+    runs-on: ubuntu-24.04
+    if: github.event.workflow_run.event == 'pull_request'
+    permissions:
+      pull-requests: write
+      contents: read
+      actions: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+
+      - name: Download OpenAPI check results
+        id: download
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: openapi-check-results
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+        continue-on-error: true
+
+      - name: Skip if no results
+        if: steps.download.outcome == 'failure'
+        run: echo "No openapi-check-results artifact — spec was not changed. Nothing to do."
+
+      - name: Read PR number
+        if: steps.download.outcome == 'success'
+        id: pr
+        run: |
+          PR_NUMBER=$(tr -cd '0-9' < pr-number.txt)
+          echo "number=$PR_NUMBER" >> "$GITHUB_OUTPUT"
+
+      - name: Post breaking changes comment
+        if: steps.download.outcome == 'success'
+        run: |
+          if [ -f breaking-results.json ]; then
+            ./scripts/openapi/post-breaking-changes-comment.py \
+              --results breaking-results.json \
+              --pr-number "$PR_NUMBER"
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ steps.pr.outputs.number }}
+
+      - name: Post contract regeneration comment
+        if: steps.download.outcome == 'success'
+        run: |
+          if [ -f contract-regeneration-results.json ]; then
+            ./scripts/openapi/post-contract-regeneration-comment.py \
+              --results contract-regeneration-results.json \
+              --pr-number "$PR_NUMBER"
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ steps.pr.outputs.number }}
