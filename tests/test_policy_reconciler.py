@@ -120,7 +120,7 @@ class _FakeBatchApi:
 
 
 class _FakePodApi:
-    """Pod listings keyed by the job-name label selector."""
+    """Pod listings keyed by the job-name label selector; ConfigMaps default to not-found."""
 
     def __init__(self, pods_by_job: dict[str, list[object]]) -> None:
         self._pods_by_job = pods_by_job
@@ -130,6 +130,11 @@ class _FakePodApi:
     ) -> client.V1PodList:
         job_name = label_selector.split("=", 1)[1]
         return client.V1PodList(items=self._pods_by_job.get(job_name, []))
+
+    def read_namespaced_config_map(
+        self, name: str, namespace: str, _request_timeout: int | None = None
+    ) -> client.V1ConfigMap:
+        raise ApiException(status=HTTPStatus.NOT_FOUND, reason="Not Found")
 
 
 def _install_apis(
