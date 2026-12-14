@@ -92,6 +92,7 @@ async def _seed_work(sessions: async_sessionmaker[AsyncSession], *, matching: bo
                 status=ClusterStatus.ACTIVE,
                 enabled=True,
                 cluster_type=ClusterType.OPENSHIFT,
+                source_client_id="worker-placement-test",
                 labels={},
                 created_by=uuid4(),
                 updated_by=uuid4(),

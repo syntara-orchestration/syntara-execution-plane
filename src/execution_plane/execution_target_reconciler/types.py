@@ -60,6 +60,7 @@ class ClusterSnapshot:
     labels: dict[str, str]
     cluster_type: ClusterType
     enabled: bool
+    source_client_id: str | None = None
     is_default: bool = False
 
 

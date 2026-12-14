@@ -27,7 +27,7 @@ class AgentOperation(CommandPayload):
     step_revision_id: StepIdentity
     operation: AgentOperationName
     request_id: Annotated[StrictStr, Field(min_length=1, max_length=256)]
-    payload: dict[str, object]
+    payload: Annotated[dict[str, object], Field(repr=False)]
 
     @field_validator("payload")
     @classmethod
@@ -42,7 +42,7 @@ class AgentOperationCommandResult(WireModel):
     command_type: Literal["agent.operation"] = "agent.operation"
     command_revision: Literal[1] = 1
     request_id: Annotated[StrictStr, Field(min_length=1, max_length=256)]
-    result: dict[str, object]
+    result: Annotated[dict[str, object], Field(repr=False)]
 
     @field_validator("result")
     @classmethod

@@ -103,6 +103,13 @@ def _reconcile_target(config_values: dict[str, str], namespace: str) -> list[tup
                     job = batch_api.read_namespaced_job(resource_name, namespace, _request_timeout=10)
                 except ApiException as exc:
                     if exc.status != HTTPStatus.NOT_FOUND:
+                        logger.warning(
+                            "Kubernetes Job read failed while reconciling orphaned NetworkPolicy",
+                            namespace=namespace,
+                            policy=metadata.name,
+                            http_status=exc.status,
+                            error_type=type(exc).__name__,
+                        )
                         continue
                     pods = pod_api.list_namespaced_pod(
                         namespace,
@@ -118,6 +125,13 @@ def _reconcile_target(config_values: dict[str, str], namespace: str) -> list[tup
                         )
                     except ApiException as config_error:
                         if config_error.status != HTTPStatus.NOT_FOUND:
+                            logger.warning(
+                                "Resolved execution ConfigMap read failed while reconciling orphaned NetworkPolicy",
+                                namespace=namespace,
+                                policy=metadata.name,
+                                http_status=config_error.status,
+                                error_type=type(config_error).__name__,
+                            )
                             continue
                     else:
                         config_metadata = resolved_config.metadata

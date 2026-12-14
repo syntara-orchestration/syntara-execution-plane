@@ -10,6 +10,7 @@ from execution_plane.api.main import create_app
 from execution_plane.models.cluster import Cluster
 from execution_plane.models.execution_target import ExecutionTarget
 from execution_plane.models.work_item import WorkItem
+from execution_plane_client.commands.agent import AgentOperation
 from execution_plane_client.commands.clusters import ClusterRegister
 from execution_plane_client.commands.control import Completion, CompletionStatus, PartialResult
 from tests.test_command_api import command_message
@@ -215,6 +216,36 @@ def test_completion_is_documented_as_an_outbound_command() -> None:
     assert command["properties"]["command_type"]["const"] == "work.execute.completed"
     assert command["properties"]["payload"] == {"$ref": "#/components/schemas/Completion"}
     assert "work_item_id" in components["Completion"]["required"]
+    receipt = webhook["responses"]["2XX"]["content"]["application/json"]["schema"]
+    assert receipt == {"$ref": "#/components/schemas/TransportReceipt"}
+
+
+def test_agent_operation_is_documented_as_an_outbound_command() -> None:
+    document = create_app().openapi()
+    webhook = document["webhooks"]["agent.operation"]["post"]
+    envelope_ref = webhook["requestBody"]["content"]["application/json"]["schema"]["$ref"]
+    components = document["components"]["schemas"]
+    envelope = components[envelope_ref.rsplit("/", 1)[-1]]
+    command_ref = envelope["properties"]["command"]["$ref"]
+    command = components[command_ref.rsplit("/", 1)[-1]]
+    operation = AgentOperation(
+        work_item_id=uuid4(),
+        agent_invocation_id=uuid4(),
+        attempt_id="attempt-1",
+        step_revision_id="agent.v1",
+        operation="agent.model.turn",
+        request_id="request-1",
+        payload={"prompt": {"role": "user"}},
+    ).to_message(
+        source_id="execution-plane",
+        destination_id="automation-orchestrator",
+        client_id="automation-orchestrator",
+    )
+
+    assert command["properties"]["command_type"]["const"] == "agent.operation"
+    assert command["properties"]["payload"] == {"$ref": "#/components/schemas/AgentOperation"}
+    _validator(document, "AgentOperationMessageEnvelope").validate(operation.model_dump(mode="json"))
+    assert "agent.operation" not in components["Command"]["discriminator"]["mapping"]
     receipt = webhook["responses"]["2XX"]["content"]["application/json"]["schema"]
     assert receipt == {"$ref": "#/components/schemas/TransportReceipt"}
 
