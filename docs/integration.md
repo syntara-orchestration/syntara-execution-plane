@@ -36,8 +36,9 @@ commands or provide command-status or command-children endpoints.
 ```
 
 `payload.work_item_id` supplies the new row's primary key, `WorkItem.id`, and
-must be unique across all EP work items. Syntara uses its `ActivityExecution.id`
-for this key; the containing `Execution.id` is a different identifier.
+must be unique across all EP work items. Syntara normally uses its
+`ActivityExecution.id` for this key; loop iterations are correlated using
+`runtime_context`. The containing `Execution.id` is a different identifier.
 Submitting `work.execute` with a `work_item_id` that already exists returns
 HTTP 409 without modifying or rerunning that work item.
 
@@ -86,7 +87,7 @@ The outbound `work.execute.completed` command is documented separately under
 
 | Type (revision 1) | Payload and effect |
 | --- | --- |
-| `work.execute` | `WorkExecute`: required `work_item_id`, optional runtime context, image, versioned invocation, optional output configuration; enqueue existing work lifecycle |
+| `work.execute` | `WorkExecute`: required `work_item_id`, optional runtime context, image, versioned invocation (including optional resolved execution metadata), optional output configuration; enqueue existing work lifecycle |
 | `work.cancel_bulk` | `selector`: exactly one of `work_item_ids` (1–100 UUIDs) or a non-empty `runtime_context` JSON object matched by JSONB containment; atomically record cancellation intent for matching client-owned work |
 | `work.delete_bulk` | same selector; atomically record both deletion and cancellation intent, acknowledging after commit; zero matches and repeated requests succeed |
 | `cluster.register` | `ClusterRegister`: caller-supplied `resource_id`, name, endpoint, `credential_ref`, optional CA/labels/enabled/`is_default`; register or update only the Cluster. Register targets separately with `execution_target.register`. |
@@ -128,7 +129,9 @@ and filtering.
 Queries exclude management credential references, CA material and work invocation data.
 Work lists omit result bodies; individual reads return the full stored result,
 with `result_size_bytes` indicating its size. This supports recovery if a callback
-was missed, without needing command history. Health probes remain at
+was missed, without needing command history. Failed placement results contain target IDs
+and ineligibility reasons only for targets owned by the authenticated client; targets
+owned by other clients are omitted. Health probes remain at
 `/healthz/live` and `/healthz/ready`.
 
 ## Credential resolution is a command
@@ -174,6 +177,28 @@ idempotently by WorkItem UUID and acknowledges already-handled completions.
 EP retries failed requests and invalid receipts with backoff and reclaims expired
 delivery leases.
 
+Partial-result snapshots use the same configured callback URL and Syntara
+`POST /api/execution_plane/v1/commands` receiver, with the distinct
+`work.execute.partial_result` command. Its payload carries `work_item_id`,
+the originating `runtime_context`, `attempt_generation`, SDK `invocation_id`,
+progress `sequence`, `is_last`, and the complete `data` snapshot. EP copies
+`runtime_context` from the work item into the callback unchanged. Syntara's handler will use
+`runtime_context.execution_id` and `runtime_context.temporal_activity_id` to
+correlate loop-iteration activities whose persisted activity row has a different
+ID from the EP work item. The handler should use `(work_item_id,
+attempt_generation, sequence)` for ordering and duplicate rejection, acknowledge
+late or stale updates without changing terminal activity state, and replace the
+previous partial snapshot instead of merging omitted fields.
+
+Unlike terminal completion, partial-result delivery is best-effort. EP queues a
+bounded number of snapshots in memory and drops an update if the queue is full
+or the callback fails; it does not persist or retry partial-result delivery.
+Successful responses use the same `TransportReceipt` with the request's
+`message_id`. Partial updates never alter the WorkItem's terminal result or
+status. The callback payload is described in
+[`early-result-progress-event-handoff.md`](early-result-progress-event-handoff.md)
+for the Syntara receiver PR.
+
 See [cold-start-node-dispatch.md](cold-start-node-dispatch.md) for execution and recovery.
 
 ## Runtime context
@@ -181,16 +206,17 @@ See [cold-start-node-dispatch.md](cold-start-node-dispatch.md) for execution and
 `WorkExecute.runtime_context` is optional caller-defined JSON (default `{}`).
 Submit it at `command.payload.runtime_context`, beside `invocation`. EP stores
 it unencrypted in `WorkItem.runtime_context` and passes it to plugin code as
-`context.runtime_context`. Work-item reads and completion notifications include
-that same value. Do not include secrets.
+`context.runtime_context`. Work-item reads, completion notifications, and
+partial-result callbacks include that same value. Do not include secrets.
 
-AO supplies these UUID strings from its persisted execution:
+AO supplies these context values from its persisted execution:
 
 | Context key | Meaning and use |
 | --- | --- |
 | `project_id` | `Project.id` containing the workflow; groups work by project. |
 | `workflow_id` | `Workflow.id` being executed; groups work across executions of that workflow. |
 | `execution_id` | `Execution.id` containing the activity; groups that execution's work items. |
+| `temporal_activity_id` | Temporal activity ID for this specific activity execution; lets Syntara correlate loop iterations. |
 
 EP does not require these keys. Context is descriptive data; work-item identity,
 authorization, and target selection use their dedicated fields and checks.

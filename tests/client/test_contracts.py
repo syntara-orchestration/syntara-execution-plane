@@ -82,6 +82,74 @@ def test_invocation_rejects_invalid_timeout(bad):
         WorkloadInvocation(step_revision_id="script.v1", inputs={}, timeout_seconds=bad)
 
 
+def _resolved_binding(revision: str) -> dict[str, object]:
+    digest = "sha256:" + "b" * 64
+    return {
+        "step_revision_id": revision,
+        "step_identity": "agent.v1",
+        "runtime_kind": "custom-runner",
+        "entry_point": "python -m agent",
+        "abi": "syntara.container/v1alpha2",
+        "schema_digests": {"input": digest, "output": digest},
+    }
+
+
+def test_invocation_accepts_resolved_binding_and_host_operations():
+    from execution_plane_client.commands.work import WorkloadInvocation
+
+    revision = "sha256:" + "a" * 64
+    invocation = WorkloadInvocation(
+        step_revision_id=revision,
+        inputs={},
+        timeout_seconds=60,
+        host_operations=["agent.model.turn", "agent.mcp.call"],
+        resolved_execution={"bindings": [_resolved_binding(revision)]},
+    )
+
+    assert invocation.resolved_execution is not None
+    assert invocation.resolved_execution.bindings[0].step_revision_id == revision
+
+
+def test_invocation_requires_input_and_output_resolved_schema_digests():
+    from execution_plane_client.commands.work import WorkloadInvocation
+
+    revision = "sha256:" + "a" * 64
+    binding = _resolved_binding(revision)
+    binding["schema_digests"] = {"input": "sha256:" + "b" * 64, "error": "sha256:" + "c" * 64}
+
+    with pytest.raises(ValidationError, match="input and output schema digests"):
+        WorkloadInvocation(
+            step_revision_id=revision,
+            inputs={},
+            timeout_seconds=60,
+            resolved_execution={"bindings": [binding]},
+        )
+
+
+def test_invocation_rejects_duplicate_host_operations():
+    from execution_plane_client.commands.work import WorkloadInvocation
+
+    with pytest.raises(ValidationError, match="host_operations must be unique"):
+        WorkloadInvocation(
+            step_revision_id="script.v1",
+            inputs={},
+            timeout_seconds=60,
+            host_operations=["agent.mcp.call", "agent.mcp.call"],
+        )
+
+
+def test_invocation_requires_resolved_binding_revision_to_match():
+    from execution_plane_client.commands.work import WorkloadInvocation
+
+    with pytest.raises(ValidationError, match="resolved execution revision must match"):
+        WorkloadInvocation(
+            step_revision_id="script.v1",
+            inputs={},
+            timeout_seconds=60,
+            resolved_execution={"bindings": [_resolved_binding("sha256:" + "a" * 64)]},
+        )
+
+
 def test_cluster_commands_use_uuid_credential_refs():
     from execution_plane_client.commands.clusters import ClusterRegister
 
@@ -130,3 +198,21 @@ def test_credential_resolution_contract_hides_value_and_receipt_correlates_resul
         CredentialResolveClusterCommandResult(credential={})
     with pytest.raises(ValidationError, match="credential"):
         CredentialResolveClusterCommandResult(credential={"bearer_token": "x" * 65537})
+
+
+def test_agent_operation_contract_hides_payload_and_result():
+    from execution_plane_client.commands.agent import AgentOperation, AgentOperationCommandResult
+
+    operation = AgentOperation(
+        work_item_id=uuid4(),
+        agent_invocation_id=uuid4(),
+        attempt_id="attempt-1",
+        step_revision_id="agent.v1",
+        operation="agent.model.turn",
+        request_id="request-1",
+        payload={"prompt": "secret-prompt"},
+    )
+    result = AgentOperationCommandResult(request_id="request-1", result={"content": "secret-response"})
+
+    assert "secret-prompt" not in repr(operation)
+    assert "secret-response" not in repr(result)

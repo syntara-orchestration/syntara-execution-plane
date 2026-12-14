@@ -196,6 +196,13 @@ class _CompletionDelivery:
     async def run(self, _store: object) -> None:
         self.events.append("delivery:run")
 
+    async def run_partial_results(self) -> None:
+        self.events.append("partial-delivery:run")
+        try:
+            await asyncio.Event().wait()
+        finally:
+            self.events.append("partial-delivery:stop")
+
     async def close(self) -> None:
         self.events.append("delivery:stop")
 
@@ -253,6 +260,7 @@ async def test_run_worker_wires_placement_resolver_and_one_task_group(
 
     monkeypatch.setattr(worker, "build_placement_resolver", build_resolver)
     monkeypatch.setattr(worker, "_poll_loop", record_poller)
+    monkeypatch.setattr(_CompletionDelivery, "run_partial_results", _finished_partial_delivery)
     monkeypatch.setattr(_DrainMonitor, "run", record_drainer)
     await worker.run_worker("postgresql+asyncpg://localhost/syntara")
 
@@ -287,7 +295,14 @@ async def test_run_worker_completes_cleanup_after_shutdown_signal(
     os.kill(os.getpid(), signal.SIGTERM)
     await asyncio.wait_for(runner, timeout=1)
 
-    for service in ("resource-monitor", "monitor", "listener", "delivery", "resolver"):
+    for service in (
+        "resource-monitor",
+        "monitor",
+        "listener",
+        "delivery",
+        "partial-delivery",
+        "resolver",
+    ):
         assert worker_events.index(f"{service}:stop") < worker_events.index("target:stop")
     assert "work:stop" in worker_events
 
@@ -357,6 +372,7 @@ async def test_worker_awaits_dispatch_cleanup_before_closing_resources(
     assert stopped
     assert max(stopped) < worker_events.index("delivery:stop")
     assert worker_events.index("delivery:stop") < worker_events.index("resolver:stop")
+    assert worker_events.index("partial-delivery:stop") < worker_events.index("resolver:stop")
     assert worker_events.index("resolver:stop") < worker_events.index("target:stop")
 
 
@@ -390,6 +406,7 @@ async def test_worker_cleans_up_tasks_when_drain_startup_fails(
     assert isinstance(error.value.exceptions[0], RuntimeError)
     assert worker_events.index("drain:stop") < worker_events.index("delivery:stop")
     assert worker_events.index("delivery:stop") < worker_events.index("work:stop")
+    assert worker_events.index("partial-delivery:stop") < worker_events.index("work:stop")
 
 
 @pytest.mark.asyncio
@@ -467,6 +484,10 @@ async def _finished_poller(*_args: object) -> None:
 
 
 async def _finished_policy_reconciler(*_args: object) -> None:
+    return None
+
+
+async def _finished_partial_delivery(_self: object) -> None:
     return None
 
 

@@ -546,6 +546,34 @@ paths:
                 $ref: '#/components/schemas/HTTPValidationError'
 components:
   schemas:
+    AgentOperationCommandResult:
+      properties:
+        command_type:
+          type: string
+          const: agent.operation
+          title: Command Type
+          default: agent.operation
+        command_revision:
+          type: integer
+          const: 1
+          title: Command Revision
+          default: 1
+        request_id:
+          type: string
+          maxLength: 256
+          minLength: 1
+          title: Request Id
+        result:
+          additionalProperties: true
+          type: object
+          title: Result
+      additionalProperties: false
+      type: object
+      required:
+      - request_id
+      - result
+      title: AgentOperationCommandResult
+      description: The typed response to one agent host operation.
     BackendType:
       type: string
       enum:
@@ -985,9 +1013,11 @@ components:
             - $ref: '#/components/schemas/CredentialResolveClusterCommandResult'
             - $ref: '#/components/schemas/CredentialResolveWorkloadCommandResult'
             - $ref: '#/components/schemas/TargetHealthCommandResult'
+            - $ref: '#/components/schemas/AgentOperationCommandResult'
             discriminator:
               propertyName: command_type
               mapping:
+                agent.operation: '#/components/schemas/AgentOperationCommandResult'
                 credential.resolve.cluster: '#/components/schemas/CredentialResolveClusterCommandResult'
                 credential.resolve.workload: '#/components/schemas/CredentialResolveWorkloadCommandResult'
                 execution_target.health: '#/components/schemas/TargetHealthCommandResult'
@@ -1060,23 +1090,26 @@ components:
           title: Id
           description: Primary key of this EP work item, equal to work.execute.payload.work_item_id
             supplied at creation. Use it to read or cancel this item and correlate
-            completion or credential callbacks. Syntara uses ActivityExecution.id;
-            runtime_context.execution_id identifies its containing execution.
+            completion or credential callbacks. Syntara normally uses ActivityExecution.id
+            directly and runtime_context to correlate loop iterations; runtime_context.execution_id
+            identifies the containing execution.
         runtime_context:
           additionalProperties: true
           type: object
           title: Runtime Context
           description: Optional caller-defined JSON object, defaulting to {}. Stored
             once, unencrypted, on the work item and passed to the plugin as context.runtime_context;
-            also returned in work-item reads, completion notifications, and workload
-            credential-resolution commands. Do not include secrets. Syntara supplies
-            project_id (Project.id), workflow_id (Workflow.id), execution_id (the
-            containing Execution.id), and temporal_activity_id (the full Temporal
-            activity identity, including any loop-iteration suffix); EP does not require
-            these keys. These values do not authorize access, select placement, identify
-            the work item, or control its lifecycle. List filters runtime_context[key]=value
-            match exact JSON strings at literal top-level keys; an empty value checks
-            key existence and multiple keys use AND.
+            also returned in work-item reads, completion notifications, workload credential-resolution
+            commands, and partial-result callbacks. Do not include secrets. Syntara
+            supplies project_id (Project.id), workflow_id (Workflow.id), execution_id
+            (the containing Execution.id), and temporal_activity_id (the full Temporal
+            activity identity, including any loop-iteration suffix). Syntara uses
+            execution_id and temporal_activity_id to correlate activity callbacks,
+            including loop iterations. EP does not require these keys. These values
+            do not authorize access, select placement, identify the work item, or
+            control its lifecycle. List filters runtime_context[key]=value match exact
+            JSON strings at literal top-level keys; an empty value checks key existence
+            and multiple keys use AND.
         status:
           $ref: '#/components/schemas/WorkItemStatus'
           description: Work item lifecycle status
@@ -1166,6 +1199,54 @@ components:
       - cancelled
       title: WorkItemStatus
       description: Lifecycle states of a dispatched work item.
+    AgentOperation:
+      properties:
+        work_item_id:
+          type: string
+          format: uuid
+          title: Work Item Id
+        agent_invocation_id:
+          type: string
+          format: uuid
+          title: Agent Invocation Id
+        attempt_id:
+          type: string
+          maxLength: 300
+          minLength: 1
+          title: Attempt Id
+        step_revision_id:
+          type: string
+          maxLength: 256
+          minLength: 1
+          pattern: ^[A-Za-z0-9._:-]+$
+          title: Step Revision Id
+        operation:
+          type: string
+          enum:
+          - agent.model.turn
+          - agent.mcp.call
+          title: Operation
+        request_id:
+          type: string
+          maxLength: 256
+          minLength: 1
+          title: Request Id
+        payload:
+          additionalProperties: true
+          type: object
+          title: Payload
+      additionalProperties: false
+      type: object
+      required:
+      - work_item_id
+      - agent_invocation_id
+      - attempt_id
+      - step_revision_id
+      - operation
+      - request_id
+      - payload
+      title: AgentOperation
+      description: One workload host callback, correlated to its active EP attempt.
     ClusterDelete:
       properties:
         resource_id:
@@ -1347,23 +1428,25 @@ components:
           format: uuid
           title: Work Item Id
           description: Primary key (WorkItem.id) supplied when this work was created;
-            identifies the item whose outcome is reported. Syntara uses it to look
-            up ActivityExecution.id.
+            identifies the item whose outcome is reported. Syntara uses it directly
+            for ordinary activities and runtime_context to correlate loop iterations.
         runtime_context:
           additionalProperties: true
           type: object
           title: Runtime Context
           description: Optional caller-defined JSON object, defaulting to {}. Stored
             once, unencrypted, on the work item and passed to the plugin as context.runtime_context;
-            also returned in work-item reads, completion notifications, and workload
-            credential-resolution commands. Do not include secrets. Syntara supplies
-            project_id (Project.id), workflow_id (Workflow.id), execution_id (the
-            containing Execution.id), and temporal_activity_id (the full Temporal
-            activity identity, including any loop-iteration suffix); EP does not require
-            these keys. These values do not authorize access, select placement, identify
-            the work item, or control its lifecycle. List filters runtime_context[key]=value
-            match exact JSON strings at literal top-level keys; an empty value checks
-            key existence and multiple keys use AND.
+            also returned in work-item reads, completion notifications, workload credential-resolution
+            commands, and partial-result callbacks. Do not include secrets. Syntara
+            supplies project_id (Project.id), workflow_id (Workflow.id), execution_id
+            (the containing Execution.id), and temporal_activity_id (the full Temporal
+            activity identity, including any loop-iteration suffix). Syntara uses
+            execution_id and temporal_activity_id to correlate activity callbacks,
+            including loop iterations. EP does not require these keys. These values
+            do not authorize access, select placement, identify the work item, or
+            control its lifecycle. List filters runtime_context[key]=value match exact
+            JSON strings at literal top-level keys; an empty value checks key existence
+            and multiple keys use AND.
         status:
           $ref: '#/components/schemas/CompletionStatus'
           description: Reported work outcome. reconciliation_required means the outcome
@@ -1442,15 +1525,17 @@ components:
           title: Runtime Context
           description: Optional caller-defined JSON object, defaulting to {}. Stored
             once, unencrypted, on the work item and passed to the plugin as context.runtime_context;
-            also returned in work-item reads, completion notifications, and workload
-            credential-resolution commands. Do not include secrets. Syntara supplies
-            project_id (Project.id), workflow_id (Workflow.id), execution_id (the
-            containing Execution.id), and temporal_activity_id (the full Temporal
-            activity identity, including any loop-iteration suffix); EP does not require
-            these keys. These values do not authorize access, select placement, identify
-            the work item, or control its lifecycle. List filters runtime_context[key]=value
-            match exact JSON strings at literal top-level keys; an empty value checks
-            key existence and multiple keys use AND.
+            also returned in work-item reads, completion notifications, workload credential-resolution
+            commands, and partial-result callbacks. Do not include secrets. Syntara
+            supplies project_id (Project.id), workflow_id (Workflow.id), execution_id
+            (the containing Execution.id), and temporal_activity_id (the full Temporal
+            activity identity, including any loop-iteration suffix). Syntara uses
+            execution_id and temporal_activity_id to correlate activity callbacks,
+            including loop iterations. EP does not require these keys. These values
+            do not authorize access, select placement, identify the work item, or
+            control its lifecycle. List filters runtime_context[key]=value match exact
+            JSON strings at literal top-level keys; an empty value checks key existence
+            and multiple keys use AND.
         credential_ref:
           type: string
           format: uuid
@@ -1565,6 +1650,72 @@ components:
       - command
       title: MessageEnvelope
       description: Participant identity around one logical command.
+    PartialResult:
+      properties:
+        work_item_id:
+          type: string
+          format: uuid
+          title: Work Item Id
+          description: WorkItem.id supplied in the originating work.execute command.
+            Syntara uses it directly for ordinary activities and runtime_context to
+            correlate loop iterations.
+        runtime_context:
+          additionalProperties: true
+          type: object
+          title: Runtime Context
+          description: Optional caller-defined JSON object, defaulting to {}. Stored
+            once, unencrypted, on the work item and passed to the plugin as context.runtime_context;
+            also returned in work-item reads, completion notifications, workload credential-resolution
+            commands, and partial-result callbacks. Do not include secrets. Syntara
+            supplies project_id (Project.id), workflow_id (Workflow.id), execution_id
+            (the containing Execution.id), and temporal_activity_id (the full Temporal
+            activity identity, including any loop-iteration suffix). Syntara uses
+            execution_id and temporal_activity_id to correlate activity callbacks,
+            including loop iterations. EP does not require these keys. These values
+            do not authorize access, select placement, identify the work item, or
+            control its lifecycle. List filters runtime_context[key]=value match exact
+            JSON strings at literal top-level keys; an empty value checks key existence
+            and multiple keys use AND.
+        attempt_generation:
+          type: integer
+          exclusiveMinimum: 0.0
+          title: Attempt Generation
+          description: Monotonically increasing EP claim generation used to reject
+            stale invocation updates.
+        invocation_id:
+          type: string
+          maxLength: 255
+          minLength: 1
+          title: Invocation Id
+          description: SDK invocation identity for this execution attempt.
+        sequence:
+          type: integer
+          exclusiveMinimum: 0.0
+          title: Sequence
+          description: Increasing progress sequence within this invocation.
+        is_last:
+          type: boolean
+          title: Is Last
+          description: Whether this is the final partial-result snapshot; this does
+            not complete the activity.
+        data:
+          additionalProperties: true
+          type: object
+          maxProperties: 32
+          title: Data
+          description: Validated partial output snapshot; replaces the previous snapshot
+            for this attempt.
+      additionalProperties: false
+      type: object
+      required:
+      - work_item_id
+      - attempt_generation
+      - invocation_id
+      - sequence
+      - is_last
+      - data
+      title: PartialResult
+      description: Non-terminal snapshot reported while a workload invocation is running.
     ClientRHELPlacement:
       properties:
         type:
@@ -1576,6 +1727,70 @@ components:
       type: object
       title: RHELPlacement
       description: Placement for a supported RHEL backend.
+    ResolvedExecution:
+      properties:
+        bindings:
+          items:
+            $ref: '#/components/schemas/ResolvedExecutionBinding'
+          type: array
+          maxItems: 1
+          minItems: 1
+          title: Bindings
+      additionalProperties: false
+      type: object
+      required:
+      - bindings
+      title: ResolvedExecution
+      description: Resolved binding metadata that EP mounts into a selected workload.
+    ResolvedExecutionBinding:
+      properties:
+        step_revision_id:
+          type: string
+          pattern: ^sha256:[a-f0-9]{64}$
+          title: Step Revision Id
+        step_identity:
+          type: string
+          maxLength: 256
+          minLength: 1
+          pattern: ^[A-Za-z0-9._:-]+$
+          title: Step Identity
+        runtime_kind:
+          type: string
+          const: custom-runner
+          title: Runtime Kind
+        entry_point:
+          type: string
+          maxLength: 512
+          minLength: 1
+          title: Entry Point
+        abi:
+          type: string
+          const: syntara.container/v1alpha2
+          title: Abi
+        schema_digests:
+          additionalProperties:
+            type: string
+            pattern: ^sha256:[a-f0-9]{64}$
+          propertyNames:
+            enum:
+            - input
+            - output
+            - error
+          type: object
+          maxProperties: 3
+          minProperties: 2
+          title: Schema Digests
+      additionalProperties: false
+      type: object
+      required:
+      - step_revision_id
+      - step_identity
+      - runtime_kind
+      - entry_point
+      - abi
+      - schema_digests
+      title: ResolvedExecutionBinding
+      description: One compiled custom-runner binding selected for a workload invocation.
     TargetDelete:
       properties:
         resource_id:
@@ -1813,23 +2028,26 @@ components:
             other clients' work. An existing UUID returns HTTP 409 and never overwrites
             or reruns that item. On an uncertain submission retry, retain the UUID
             and read the existing item after a conflict. Use it for reads, cancellation,
-            completion, and credential callbacks. Syntara supplies ActivityExecution.id,
-            not the containing Execution.id.
+            completion, and credential callbacks. Syntara normally supplies ActivityExecution.id;
+            loop iterations are correlated with runtime_context. This is not the containing
+            Execution.id.
         runtime_context:
           additionalProperties: true
           type: object
           title: Runtime Context
           description: Optional caller-defined JSON object, defaulting to {}. Stored
             once, unencrypted, on the work item and passed to the plugin as context.runtime_context;
-            also returned in work-item reads, completion notifications, and workload
-            credential-resolution commands. Do not include secrets. Syntara supplies
-            project_id (Project.id), workflow_id (Workflow.id), execution_id (the
-            containing Execution.id), and temporal_activity_id (the full Temporal
-            activity identity, including any loop-iteration suffix); EP does not require
-            these keys. These values do not authorize access, select placement, identify
-            the work item, or control its lifecycle. List filters runtime_context[key]=value
-            match exact JSON strings at literal top-level keys; an empty value checks
-            key existence and multiple keys use AND.
+            also returned in work-item reads, completion notifications, workload credential-resolution
+            commands, and partial-result callbacks. Do not include secrets. Syntara
+            supplies project_id (Project.id), workflow_id (Workflow.id), execution_id
+            (the containing Execution.id), and temporal_activity_id (the full Temporal
+            activity identity, including any loop-iteration suffix). Syntara uses
+            execution_id and temporal_activity_id to correlate activity callbacks,
+            including loop iterations. EP does not require these keys. These values
+            do not authorize access, select placement, identify the work item, or
+            control its lifecycle. List filters runtime_context[key]=value match exact
+            JSON strings at literal top-level keys; an empty value checks key existence
+            and multiple keys use AND.
         image:
           type: string
           maxLength: 2048
@@ -1931,6 +2149,22 @@ components:
           title: Credential Bindings
           description: Host-side recipe-to-reference bindings; never plugin inputs
             or runtime context.
+        host_operations:
+          items:
+            type: string
+            enum:
+            - agent.model.turn
+            - agent.mcp.call
+          type: array
+          maxItems: 2
+          title: Host Operations
+          description: Host callbacks the trusted dispatcher may route for this Action.
+        resolved_execution:
+          anyOf:
+          - $ref: '#/components/schemas/ResolvedExecution'
+          - type: 'null'
+          description: Trusted compiled custom-runner binding metadata. EP writes
+            this document as a read-only runtime file; it is not a step input or credential.
         timeout_seconds:
           type: integer
           maximum: 86400.0
@@ -2290,6 +2524,66 @@ components:
       - occurred_at
       title: CompletionCommandV1
       description: One versioned operation; participants persist only its domain effects.
+    AgentOperationCommandV1:
+      properties:
+        command_type:
+          type: string
+          const: agent.operation
+          pattern: ^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$
+          title: Command Type
+          description: Operation to perform; selects the payload contract.
+        command_revision:
+          type: integer
+          const: 1
+          exclusiveMinimum: 0.0
+          title: Command Revision
+          description: Version of this operation's payload contract, not a resource
+            revision.
+        payload:
+          $ref: '#/components/schemas/AgentOperation'
+        occurred_at:
+          type: string
+          format: date-time
+          title: Occurred At
+      additionalProperties: false
+      type: object
+      required:
+      - command_type
+      - command_revision
+      - payload
+      - occurred_at
+      title: AgentOperationCommandV1
+      description: One versioned operation; participants persist only its domain effects.
+    PartialResultCommandV1:
+      properties:
+        command_type:
+          type: string
+          const: work.execute.partial_result
+          pattern: ^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$
+          title: Command Type
+          description: Operation to perform; selects the payload contract.
+        command_revision:
+          type: integer
+          const: 1
+          exclusiveMinimum: 0.0
+          title: Command Revision
+          description: Version of this operation's payload contract, not a resource
+            revision.
+        payload:
+          $ref: '#/components/schemas/PartialResult'
+        occurred_at:
+          type: string
+          format: date-time
+          title: Occurred At
+      additionalProperties: false
+      type: object
+      required:
+      - command_type
+      - command_revision
+      - payload
+      - occurred_at
+      title: PartialResultCommandV1
+      description: One versioned operation; participants persist only its domain effects.
     CredentialResolveClusterCommandV1:
       properties:
         command_type:
@@ -2395,6 +2689,96 @@ components:
       - command
       title: CompletionMessageEnvelope
       description: Work completion sent to the configured caller's command ingress.
+    PartialResultMessageEnvelope:
+      properties:
+        message_id:
+          type: string
+          format: uuid
+          title: Message Id
+          description: UUID assigned by the sender to this delivery message and echoed
+            in its transport receipt. It does not identify a work item or deduplicate
+            submissions; resource IDs in the payload do that.
+        message_type:
+          type: string
+          const: command.submit
+          title: Message Type
+          default: command.submit
+        sequence:
+          type: integer
+          minimum: 0.0
+          title: Sequence
+          default: 0
+        source_id:
+          type: string
+          maxLength: 255
+          minLength: 1
+          pattern: ^[A-Za-z0-9_.:@/-]+$
+          title: Source Id
+        destination_id:
+          type: string
+          maxLength: 255
+          minLength: 1
+          pattern: ^[A-Za-z0-9_.:@/-]+$
+          title: Destination Id
+        scope:
+          $ref: '#/components/schemas/CommandScope'
+        command:
+          $ref: '#/components/schemas/PartialResultCommandV1'
+      additionalProperties: false
+      type: object
+      required:
+      - message_id
+      - source_id
+      - destination_id
+      - scope
+      - command
+      title: PartialResultMessageEnvelope
+      description: Non-terminal workload snapshot sent to the configured caller.
+    AgentOperationMessageEnvelope:
+      properties:
+        message_id:
+          type: string
+          format: uuid
+          title: Message Id
+          description: UUID assigned by the sender to this delivery message and echoed
+            in its transport receipt. It does not identify a work item or deduplicate
+            submissions; resource IDs in the payload do that.
+        message_type:
+          type: string
+          const: command.submit
+          title: Message Type
+          default: command.submit
+        sequence:
+          type: integer
+          minimum: 0.0
+          title: Sequence
+          default: 0
+        source_id:
+          type: string
+          maxLength: 255
+          minLength: 1
+          pattern: ^[A-Za-z0-9_.:@/-]+$
+          title: Source Id
+        destination_id:
+          type: string
+          maxLength: 255
+          minLength: 1
+          pattern: ^[A-Za-z0-9_.:@/-]+$
+          title: Destination Id
+        scope:
+          $ref: '#/components/schemas/CommandScope'
+        command:
+          $ref: '#/components/schemas/AgentOperationCommandV1'
+      additionalProperties: false
+      type: object
+      required:
+      - message_id
+      - source_id
+      - destination_id
+      - scope
+      - command
+      title: AgentOperationMessageEnvelope
+      description: Agent host operation sent to the configured AO callback.
   securitySchemes:
     HTTPBearer:
       type: http
@@ -2415,6 +2799,44 @@ webhooks:
       responses:
         2XX:
           description: The completion command was handled.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransportReceipt'
+  work.execute.partial_result:
+    post:
+      summary: Notify the caller of a non-terminal partial-result snapshot
+      description: EP sends this best-effort command to EP_COMPLETION_CALLBACK_URL.
+        The caller acknowledges it with a receipt containing the same message_id.
+      operationId: notify_work_partial_result
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PartialResultMessageEnvelope'
+      responses:
+        2XX:
+          description: The partial-result command was handled.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransportReceipt'
+  agent.operation:
+    post:
+      summary: Request one agent host operation
+      description: EP sends this command to the configured AO callback. AO acknowledges
+        it with a correlated agent-operation receipt.
+      operationId: notify_agent_operation
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AgentOperationMessageEnvelope'
+      responses:
+        2XX:
+          description: The agent host operation was handled.
           content:
             application/json:
               schema:

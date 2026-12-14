@@ -166,6 +166,63 @@ async def test_dispatch_context_binds_credential_resolution_to_the_work_item_att
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("agent_invocation_id", [None, "not-a-uuid"])
+async def test_dispatch_rejects_host_operations_without_a_valid_agent_invocation_id(
+    monkeypatch: pytest.MonkeyPatch, agent_invocation_id: str | None
+) -> None:
+    from execution_plane.worker_manager.vanilla_k8s.manager import WorkItemPayloadError
+
+    settings = Settings()
+    async with vanilla_k8s_credential_resolvers(settings) as (cluster_resolver, workload_resolver):
+        resources = vanilla_k8s_resources()
+        work_item = resources[2]
+        invocation = work_item.payload["invocation"]
+        assert isinstance(invocation, dict)
+        invocation["host_operations"] = ["agent.mcp.call"]
+        work_item.runtime_context = {"agent_invocation_id": agent_invocation_id} if agent_invocation_id else {}
+
+        async def resolve(_credential_ref: UUID, **_kwargs: object) -> str:
+            return "resolved-token"
+
+        monkeypatch.setattr(cluster_resolver, "resolve", resolve)
+        manager = vanilla_k8s_manager(settings, cluster_resolver, workload_resolver, resources)
+
+        with pytest.raises(WorkItemPayloadError, match="server-assigned invocation identity"):
+            await manager._dispatch_context(work_item)
+
+
+@pytest.mark.asyncio
+async def test_dispatch_binds_agent_host_operations_to_the_server_invocation_id(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from uuid import uuid4
+
+    from execution_plane.agent_operations import AgentOperationResolver
+
+    settings = Settings()
+    async with vanilla_k8s_credential_resolvers(settings) as (cluster_resolver, workload_resolver):
+        resources = vanilla_k8s_resources()
+        work_item = resources[2]
+        invocation = work_item.payload["invocation"]
+        assert isinstance(invocation, dict)
+        invocation["host_operations"] = ["agent.model.turn", "agent.mcp.call"]
+        agent_invocation_id = uuid4()
+        work_item.runtime_context = {"agent_invocation_id": str(agent_invocation_id)}
+
+        async def resolve(_credential_ref: UUID, **_kwargs: object) -> str:
+            return "resolved-token"
+
+        monkeypatch.setattr(cluster_resolver, "resolve", resolve)
+        manager = vanilla_k8s_manager(settings, cluster_resolver, workload_resolver, resources)
+
+        context = await manager._dispatch_context(work_item)
+
+    assert isinstance(context.host_handler, AgentOperationResolver)
+    assert context.host_handler._invocation_id == agent_invocation_id
+    assert context.host_handler._allowed_operations == frozenset({"agent.model.turn", "agent.mcp.call"})
+
+
+@pytest.mark.asyncio
 async def test_execute_submission_aborts_when_cancellation_wins(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -300,3 +357,204 @@ async def test_dispatch_passes_stored_runtime_context_to_plugin(monkeypatch):
         assert context.identity == str(work_item.id)
         assert context.attempt_id == f"{work_item.id}-{work_item.claim_generation}"
         assert context.runtime_context == work_item.runtime_context
+
+
+def test_partial_result_progress_forwards_runtime_context_to_notifier():
+    """Forward the activity correlation context with the SDK partial snapshot."""
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    from uuid import uuid4
+
+    from execution_plane.worker_manager.vanilla_k8s.manager import VanillaK8sWorkerManager
+
+    notifier = Mock()
+    manager = object.__new__(VanillaK8sWorkerManager)
+    manager._partial_result_notifier = notifier
+    work_item_id = uuid4()
+    runtime_context = {
+        "execution_id": str(uuid4()),
+        "temporal_activity_id": "script_iter_2",
+    }
+    context = SimpleNamespace(
+        identity="worker-attempt",
+        work_item_id=work_item_id,
+        runtime_context=runtime_context,
+        client_id="ao",
+        attempt_generation=3,
+        attempt_id=f"{work_item_id}-3",
+        output_config=None,
+    )
+    callback_loop = object()
+
+    manager._handle_progress(
+        {
+            "kind": "partial_result",
+            "event": "running",
+            "data": {"sequence": 6, "is_last": True, "data": {"job_id": 42}},
+        },
+        context=context,
+        loop=callback_loop,
+    )
+
+    notifier.submit_partial_result.assert_called_once_with(
+        loop=callback_loop,
+        work_item_id=work_item_id,
+        runtime_context=runtime_context,
+        client_id="ao",
+        attempt_generation=3,
+        invocation_id=f"{work_item_id}-3",
+        sequence=6,
+        is_last=True,
+        data={"job_id": 42},
+    )
+
+
+def test_partial_result_progress_thaws_sdk_immutable_snapshot():
+    """Convert the SDK's immutable mapping and tuple containers for transport."""
+    from types import MappingProxyType, SimpleNamespace
+    from unittest.mock import Mock
+    from uuid import uuid4
+
+    from execution_plane.worker_manager.vanilla_k8s.manager import VanillaK8sWorkerManager
+
+    notifier = Mock()
+    manager = object.__new__(VanillaK8sWorkerManager)
+    manager._partial_result_notifier = notifier
+    work_item_id = uuid4()
+    data = MappingProxyType(
+        {
+            "job_id": 42,
+            "details": MappingProxyType({"stages": ("queued", "running")}),
+        }
+    )
+
+    manager._handle_progress(
+        {
+            "kind": "partial_result",
+            "data": {"sequence": 1, "is_last": False, "data": data},
+        },
+        context=SimpleNamespace(
+            identity="worker-attempt",
+            work_item_id=work_item_id,
+            runtime_context={},
+            client_id="ao",
+            attempt_generation=1,
+            attempt_id=f"{work_item_id}-1",
+            output_config=None,
+        ),
+        loop=object(),
+    )
+
+    assert notifier.submit_partial_result.call_args.kwargs["data"] == {
+        "job_id": 42,
+        "details": {"stages": ["queued", "running"]},
+    }
+
+
+def test_partial_result_progress_applies_output_config_and_skips_missing_fields():
+    """Use terminal output selection without requiring every configured key yet."""
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    from uuid import uuid4
+
+    from execution_plane.worker_manager.vanilla_k8s.manager import VanillaK8sWorkerManager
+
+    notifier = Mock()
+    manager = object.__new__(VanillaK8sWorkerManager)
+    manager._partial_result_notifier = notifier
+    work_item_id = uuid4()
+
+    manager._handle_progress(
+        {
+            "kind": "partial_result",
+            "data": {
+                "sequence": 1,
+                "is_last": False,
+                "data": {"job_id": 42, "diagnostic": "omit", "stage": "running"},
+            },
+        },
+        context=SimpleNamespace(
+            identity="worker-attempt",
+            work_item_id=work_item_id,
+            runtime_context={},
+            client_id="ao",
+            attempt_generation=1,
+            attempt_id=f"{work_item_id}-1",
+            output_config={"job_id": "job_id", "final_result": "final_result", "stage": "stage"},
+        ),
+        loop=object(),
+    )
+
+    assert notifier.submit_partial_result.call_args.kwargs["data"] == {
+        "job_id": 42,
+        "stage": "running",
+    }
+
+
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        {"sequence": 0, "is_last": False},
+        {"sequence": True, "is_last": False},
+        {"sequence": 1, "is_last": 1},
+    ],
+)
+def test_partial_result_progress_drops_invalid_metadata(metadata):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from execution_plane.worker_manager.vanilla_k8s.manager import VanillaK8sWorkerManager
+
+    notifier = Mock()
+    manager = object.__new__(VanillaK8sWorkerManager)
+    manager._partial_result_notifier = notifier
+    manager._handle_progress(
+        {"kind": "partial_result", "data": metadata | {"data": {"job_id": 42}}},
+        context=SimpleNamespace(identity="worker-attempt"),
+        loop=object(),
+    )
+
+    notifier.submit_partial_result.assert_not_called()
+
+
+def test_non_partial_progress_keeps_the_operational_log_path():
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from execution_plane.worker_manager.vanilla_k8s.manager import VanillaK8sWorkerManager
+
+    manager = object.__new__(VanillaK8sWorkerManager)
+    manager._log_progress = Mock()
+    context = SimpleNamespace(identity="worker-attempt")
+    frame = {"kind": "progress", "message": "still running"}
+
+    manager._handle_progress(frame, context=context, loop=object())
+
+    manager._log_progress.assert_called_once_with(context.identity, frame)
+
+
+@pytest.mark.parametrize(
+    ("snapshot", "has_notifier"),
+    [
+        (None, True),
+        ({}, False),
+        ({"data": []}, True),
+    ],
+)
+def test_partial_result_progress_drops_malformed_snapshots(snapshot, has_notifier):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from execution_plane.worker_manager.vanilla_k8s.manager import VanillaK8sWorkerManager
+
+    manager = object.__new__(VanillaK8sWorkerManager)
+    notifier = Mock() if has_notifier else None
+    manager._partial_result_notifier = notifier
+    manager._handle_progress(
+        {"kind": "partial_result", "data": snapshot},
+        context=SimpleNamespace(identity="worker-attempt"),
+        loop=object(),
+    )
+
+    if notifier is not None:
+        notifier.submit_partial_result.assert_not_called()

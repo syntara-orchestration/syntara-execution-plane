@@ -123,6 +123,55 @@ def test_completion_requires_work_item_identity():
         control.Completion(status="failed").to_message(source_id="ep", destination_id="ao", client_id="ao")
 
 
+def test_partial_result_preserves_runtime_context_on_the_callback_wire():
+    work_item_id = uuid4()
+    runtime_context = {
+        "execution_id": str(uuid4()),
+        "temporal_activity_id": "script_iter_2",
+        "project_id": str(uuid4()),
+    }
+    command = control.PartialResult(
+        work_item_id=work_item_id,
+        runtime_context=runtime_context,
+        attempt_generation=3,
+        invocation_id=f"{work_item_id}-3",
+        sequence=4,
+        is_last=True,
+        data={"job_id": 42, "job_url": "https://aap.example/jobs/42"},
+    )
+
+    message = command.to_message(source_id="ep", destination_id="ao", client_id="ao")
+    round_trip = MessageEnvelope.model_validate_json(message.model_dump_json())
+    parsed = CommandCatalog().validate(round_trip)
+
+    assert message.command.payload["runtime_context"] == runtime_context
+    assert isinstance(parsed, control.PartialResult)
+    assert parsed.runtime_context == runtime_context
+    assert parsed.attempt_generation == 3
+    assert parsed.sequence == 4
+    assert parsed.is_last is True
+    assert parsed.data == command.data
+
+
+@pytest.mark.parametrize(
+    ("data", "message"),
+    [
+        ([], "Partial result data must be an object"),
+        ({f"field_{index}": index for index in range(33)}, "cannot contain more than 32 top-level fields"),
+    ],
+)
+def test_partial_result_rejects_invalid_data_shapes(data, message):
+    with pytest.raises(ValidationError, match=message):
+        control.PartialResult(
+            work_item_id=uuid4(),
+            attempt_generation=1,
+            invocation_id="invocation-1",
+            sequence=1,
+            is_last=False,
+            data=data,
+        )
+
+
 def test_cluster_patch_keeps_explicit_null_and_omits_unchanged_fields():
     message = clusters.ClusterUpdate(resource_id=UUID(RESOURCE_ID), ca_certificate=None).to_message(
         source_id="ao",

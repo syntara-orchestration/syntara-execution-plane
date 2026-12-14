@@ -32,6 +32,7 @@ def resources(monkeypatch):
     batch, pods, network = Mock(), Mock(), Mock()
     batch.read_namespaced_job.side_effect = ApiException(status=404)
     pods.list_namespaced_pod.return_value.items = []
+    pods.read_namespaced_config_map.side_effect = ApiException(status=404)
     network.read_namespaced_network_policy.side_effect = ApiException(status=404)
     monkeypatch.setattr(resource_cleanup, "api_client_from_cluster", lambda *_: nullcontext(object()))
     monkeypatch.setattr(resource_cleanup.client, "BatchV1Api", lambda _: batch)
@@ -98,6 +99,37 @@ def test_policy_deletion_uses_its_uid_and_waits_for_absence(resources):
     network.read_namespaced_network_policy.return_value.metadata = _metadata(item, uid="policy-uid")
     assert resource_cleanup.delete_work_item_resources(object(), "token", "namespace", item) is False
     assert network.delete_namespaced_network_policy.call_args.kwargs["body"].preconditions.uid == "policy-uid"
+
+
+def test_owned_resolved_config_map_is_deleted_with_its_uid(resources):
+    item, _batch, pods, _network = resources
+    pods.read_namespaced_config_map.side_effect = None
+    pods.read_namespaced_config_map.return_value = SimpleNamespace(metadata=_metadata(item, uid="resolved-uid"))
+
+    assert resource_cleanup.delete_work_item_resources(object(), "token", "namespace", item) is False
+
+    pods.delete_namespaced_config_map.assert_called_once()
+    assert pods.delete_namespaced_config_map.call_args.kwargs["body"].preconditions.uid == "resolved-uid"
+
+
+def test_foreign_resolved_config_map_is_not_deleted(resources):
+    item, _batch, pods, _network = resources
+    metadata = _metadata(item, uid="resolved-uid")
+    metadata.labels["execution-plane.syntara.io/attempt"] = "another-attempt"
+    pods.read_namespaced_config_map.side_effect = None
+    pods.read_namespaced_config_map.return_value = SimpleNamespace(metadata=metadata)
+
+    assert resource_cleanup.delete_work_item_resources(object(), "token", "namespace", item) is False
+
+    pods.delete_namespaced_config_map.assert_not_called()
+
+
+def test_resolved_config_map_api_failure_is_propagated(resources):
+    item, _batch, pods, _network = resources
+    pods.read_namespaced_config_map.side_effect = ApiException(status=500)
+
+    with pytest.raises(ApiException):
+        resource_cleanup.delete_work_item_resources(object(), "token", "namespace", item)
 
 
 async def test_resource_cleanup_failure_retains_intent_and_continues(resources, monkeypatch):

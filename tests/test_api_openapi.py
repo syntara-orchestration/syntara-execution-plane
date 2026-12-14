@@ -10,8 +10,9 @@ from execution_plane.api.main import create_app
 from execution_plane.models.cluster import Cluster
 from execution_plane.models.execution_target import ExecutionTarget
 from execution_plane.models.work_item import WorkItem
+from execution_plane_client.commands.agent import AgentOperation
 from execution_plane_client.commands.clusters import ClusterRegister
-from execution_plane_client.commands.control import Completion, CompletionStatus
+from execution_plane_client.commands.control import Completion, CompletionStatus, PartialResult
 from tests.test_command_api import command_message
 
 
@@ -104,6 +105,35 @@ def test_completion_schema_requires_work_item_id_and_is_not_accepted_as_an_inbou
     assert not validator.is_valid(message)
 
 
+def test_partial_result_webhook_schema_includes_loop_correlation_context() -> None:
+    work_item_id = uuid4()
+    runtime_context = {
+        "execution_id": str(uuid4()),
+        "temporal_activity_id": "script_iter_0",
+    }
+    message = (
+        PartialResult(
+            work_item_id=work_item_id,
+            runtime_context=runtime_context,
+            attempt_generation=2,
+            invocation_id=f"{work_item_id}-2",
+            sequence=1,
+            is_last=False,
+            data={"job_id": 42},
+        )
+        .to_message(source_id="ep", destination_id="ao", client_id="ao")
+        .model_dump(mode="json")
+    )
+    document = create_app().openapi()
+    validator = _validator(document, "PartialResultMessageEnvelope")
+
+    validator.validate(message)
+    assert message["command"]["payload"]["runtime_context"] == runtime_context
+    partial_schema = document["components"]["schemas"]["PartialResult"]["properties"]
+    assert partial_schema["runtime_context"]["type"] == "object"
+    assert "temporal_activity_id" in partial_schema["runtime_context"]["description"]
+
+
 def test_component_schemas_are_valid_and_openapi_is_cached() -> None:
     app = create_app()
     document = app.openapi()
@@ -190,6 +220,36 @@ def test_completion_is_documented_as_an_outbound_command() -> None:
     assert receipt == {"$ref": "#/components/schemas/TransportReceipt"}
 
 
+def test_agent_operation_is_documented_as_an_outbound_command() -> None:
+    document = create_app().openapi()
+    webhook = document["webhooks"]["agent.operation"]["post"]
+    envelope_ref = webhook["requestBody"]["content"]["application/json"]["schema"]["$ref"]
+    components = document["components"]["schemas"]
+    envelope = components[envelope_ref.rsplit("/", 1)[-1]]
+    command_ref = envelope["properties"]["command"]["$ref"]
+    command = components[command_ref.rsplit("/", 1)[-1]]
+    operation = AgentOperation(
+        work_item_id=uuid4(),
+        agent_invocation_id=uuid4(),
+        attempt_id="attempt-1",
+        step_revision_id="agent.v1",
+        operation="agent.model.turn",
+        request_id="request-1",
+        payload={"prompt": {"role": "user"}},
+    ).to_message(
+        source_id="execution-plane",
+        destination_id="automation-orchestrator",
+        client_id="automation-orchestrator",
+    )
+
+    assert command["properties"]["command_type"]["const"] == "agent.operation"
+    assert command["properties"]["payload"] == {"$ref": "#/components/schemas/AgentOperation"}
+    _validator(document, "AgentOperationMessageEnvelope").validate(operation.model_dump(mode="json"))
+    assert "agent.operation" not in components["Command"]["discriminator"]["mapping"]
+    receipt = webhook["responses"]["2XX"]["content"]["application/json"]["schema"]
+    assert receipt == {"$ref": "#/components/schemas/TransportReceipt"}
+
+
 def test_transport_receipt_uses_discriminated_command_result() -> None:
     document = create_app().openapi()
     components = document["components"]["schemas"]
@@ -199,11 +259,12 @@ def test_transport_receipt_uses_discriminated_command_result() -> None:
 
     assert union["discriminator"]["propertyName"] == "command_type"
     assert mapping == {
+        "agent.operation": "#/components/schemas/AgentOperationCommandResult",
         "credential.resolve.cluster": "#/components/schemas/CredentialResolveClusterCommandResult",
         "credential.resolve.workload": "#/components/schemas/CredentialResolveWorkloadCommandResult",
         "execution_target.health": "#/components/schemas/TargetHealthCommandResult",
     }
-    assert union["oneOf"] == [{"$ref": reference} for reference in mapping.values()]
+    assert {item["$ref"] for item in union["oneOf"]} == set(mapping.values())
     assert components["CredentialResolveClusterCommandResult"]["properties"]["credential"] == {
         "additionalProperties": {"type": "string", "maxLength": 8192, "minLength": 1},
         "propertyNames": {"maxLength": 128, "minLength": 1},

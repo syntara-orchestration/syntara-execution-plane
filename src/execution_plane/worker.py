@@ -307,6 +307,7 @@ async def run_worker(database_url: str) -> None:
             settings,
             cluster_credential_resolver=cluster_credential_resolver,
             workload_credential_resolver=workload_credential_resolver,
+            partial_result_notifier=event_delivery,
         )
         worker_managers.register(BackendType.KUBERNETES, workload_manager)
         drain_monitor = DrainMonitor(target_store, cluster_store, work_item_store)
@@ -341,6 +342,7 @@ async def run_worker(database_url: str) -> None:
                 name="ep-poll",
             )
             tg.create_task(event_delivery.run(work_item_store), name="ep-completion-delivery")
+            tg.create_task(event_delivery.run_partial_results(), name="ep-partial-result-delivery")
             tg.create_task(
                 run_orphan_policy_reconciler(
                     target_store,
