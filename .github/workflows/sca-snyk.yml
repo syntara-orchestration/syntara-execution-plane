@@ -25,7 +25,7 @@ permissions:
 jobs:
   changes:
     name: Snyk SCA (Identify changes)
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     outputs:
       python: ${{ steps.filter.outputs.python }}
       has_snyk_token: ${{ steps.token.outputs.has_snyk_token }}
@@ -43,7 +43,7 @@ jobs:
           fi
 
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
-      - uses: dorny/paths-filter@de90cc6fb38fc0963ad72b210f1f284cd68cea36 # v3.0.2
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         id: filter
         with:
           filters: |
@@ -55,7 +55,7 @@ jobs:
 
   snyk-sca-python:
     name: Snyk SCA (Python)
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     needs: changes
     if: >-
       needs.changes.outputs.has_snyk_token == 'true'
@@ -68,7 +68,7 @@ jobs:
           path: scan
 
       - name: Set up Python
-        uses: actions/setup-python@0b93645e9fea7318ecaed2b359559ac225c90a2b # v5
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: '3.12'
 
@@ -163,7 +163,7 @@ jobs:
           category: snyk-sca-python
 
       - name: Upload Snyk JSON report
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always() && (hashFiles('snyk-scan-python.json') != '' || hashFiles('snyk-base-python.json') != '' || hashFiles('scan/snyk-python.json') != '')
         with:
           name: snyk-python-report
