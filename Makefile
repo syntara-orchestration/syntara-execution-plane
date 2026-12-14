@@ -4,7 +4,7 @@ TEST_ARGS ?= --ignore=tests/integration
 COVERAGE_FILES ?= coverage-artifacts/*/.coverage
 JUNIT_FILES ?= coverage-artifacts/*/pytest-results.xml
 KIND_ARGS ?=
-OPENAPI_BASE_REF ?= origin/devel
+OPENAPI_BASE_REF ?= $(if $(GITHUB_BASE_REF),origin/$(GITHUB_BASE_REF),origin/devel)
 
 install:
 	uv sync --locked --all-groups
