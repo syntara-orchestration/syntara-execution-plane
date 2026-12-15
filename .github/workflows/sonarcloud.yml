@@ -28,16 +28,46 @@ jobs:
       && github.event.workflow_run.event == 'pull_request'
       && github.event.workflow_run.head_repository.full_name != github.event.workflow_run.repository.full_name
     steps:
+      - name: Check required Sonar artifacts
+        id: artifacts
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          artifact_names="$(
+            gh api \
+              --paginate \
+              "repos/${{ github.repository }}/actions/runs/${{ github.event.workflow_run.id }}/artifacts" \
+              --jq '.artifacts[] | select(.expired == false) | .name'
+          )"
+
+          missing_artifacts=()
+          for required_artifact in ep-pr-number ep-coverage-combined; do
+            if ! grep -Fxq "$required_artifact" <<< "$artifact_names"; then
+              missing_artifacts+=("$required_artifact")
+            fi
+          done
+
+          if (( ${#missing_artifacts[@]} != 0 )); then
+            printf -v joined '%s, ' "${missing_artifacts[@]}"
+            echo "::warning::Skipping SonarCloud upload; required artifacts are unavailable: ${joined%, }"
+            echo "available=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Fetch PR number
+        if: steps.artifacts.outputs.available == 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ep-pr-number
           path: .
           github-token: ${{ secrets.GITHUB_TOKEN }}
           run-id: ${{ github.event.workflow_run.id }}
-          if-no-files-found: error
 
       - name: Get and validate PR information
+        if: steps.artifacts.outputs.available == 'true'
         id: pr
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -71,6 +101,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Checkout tested commit
+        if: steps.artifacts.outputs.available == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ github.event.workflow_run.head_repository.full_name }}
@@ -87,6 +118,7 @@ jobs:
           persist-credentials: false
 
       - name: Restore trusted scanner configuration
+        if: steps.artifacts.outputs.available == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -94,21 +126,23 @@ jobs:
           gh api "repos/${{ github.repository }}/contents/sonar-project.properties" --jq .content | base64 -d > pr/sonar-project.properties
 
       - name: Download combined coverage
+        if: steps.artifacts.outputs.available == 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ep-coverage-combined
           path: pr
           github-token: ${{ secrets.GITHUB_TOKEN }}
           run-id: ${{ github.event.workflow_run.id }}
-          if-no-files-found: error
 
       - name: Check coverage files
+        if: steps.artifacts.outputs.available == 'true'
         run: |
           set -euo pipefail
           test -s pr/coverage.xml
           test -s pr/pytest-results.xml
 
       - name: SonarCloud Scan
+        if: steps.artifacts.outputs.available == 'true'
         uses: SonarSource/sonarqube-scan-action@c7ee0f9df90b7aa20e8dcf9695dcfe2e7da5b4f2 # v7.2.1
         env:
           SONAR_TOKEN: ${{ secrets[vars.SONAR_TOKEN_SECRET_NAME] }}
