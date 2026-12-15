@@ -161,7 +161,9 @@ jobs:
   openapi-breaking-changes:
     name: OpenAPI breaking changes
     needs: changes
-    if: needs.changes.outputs.openapi == 'true'
+    if: >-
+      needs.changes.outputs.openapi == 'true'
+      && github.event_name != 'push'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
