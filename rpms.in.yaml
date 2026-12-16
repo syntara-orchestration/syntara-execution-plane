@@ -8,6 +8,11 @@ packages:
   - python3.12-pip
   - python3.12-cffi
 
+# glibc ships preinstalled in ubi9/ubi-minimal, so it belongs in
+# upgradePackages (dnf upgrade), not packages (dnf install, a no-op for it).
+upgradePackages:
+  - glibc
+
 contentOrigin:
   repos:
     - repoid: ubi-9-for-$basearch-appstream-rpms
