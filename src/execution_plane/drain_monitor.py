@@ -42,8 +42,14 @@ class DrainMonitor:
 
     async def run(self, task_group: asyncio.TaskGroup) -> None:
         """Recover and monitor drains, scheduling them in the worker's TaskGroup."""
-        await self._scan_draining(task_group)
-        await self._monitor_loop(task_group)
+        while True:
+            try:
+                await self._scan_draining(task_group)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.exception("Drain monitor scan failed, will retry")
+            await asyncio.sleep(self._monitor_interval)
 
     def _schedule_target(self, target_id: uuid.UUID, updated_by: uuid.UUID, task_group: asyncio.TaskGroup) -> None:
         """Schedule an individual target drain if one is not already running."""
@@ -70,17 +76,6 @@ class DrainMonitor:
         self._tasks[cluster_id] = task_group.create_task(
             self._drain_cluster(cluster_id, updated_by), name=f"ep-drain-cluster-{cluster_id}"
         )
-
-    async def _monitor_loop(self, task_group: asyncio.TaskGroup) -> None:
-        """Poll persisted drain state so API requests are observed by the worker."""
-        while True:
-            await asyncio.sleep(self._monitor_interval)
-            try:
-                await self._scan_draining(task_group)
-            except asyncio.CancelledError:
-                raise
-            except Exception:
-                logger.exception("Drain monitor scan failed")
 
     async def _scan_draining(self, task_group: asyncio.TaskGroup) -> None:
         """Schedule workers for all persisted draining resources."""
