@@ -190,7 +190,9 @@ async def test_retired_dispatch_claim_does_not_stop_worker(*, deleted: bool) -> 
 
 
 @pytest.mark.asyncio
-async def test_dispatch_survives_reconciliation_persistence_failure() -> None:
+async def test_dispatch_survives_reconciliation_persistence_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from execution_plane import worker
 
     item = WorkItem(
@@ -203,6 +205,8 @@ async def test_dispatch_survives_reconciliation_persistence_failure() -> None:
         claim_generation=1,
     )
     store = AsyncMock(spec=WorkStore)
+    monkeypatch.setattr(worker, "RECONCILIATION_PERSISTENCE_RETRY_INTERVAL_SECONDS", 0)
+    monkeypatch.setattr(worker, "CLAIM_LEASE_SECONDS", 1)
     store.mark_reconciliation_required.side_effect = [RuntimeError("database unavailable"), None]
     manager = SimpleNamespace(dispatch=AsyncMock(side_effect=RuntimeError("dispatch failed")))
     target = SimpleNamespace(backend_type=BackendType.KUBERNETES)
@@ -225,6 +229,86 @@ async def test_dispatch_survives_reconciliation_persistence_failure() -> None:
 
     manager.dispatch.assert_awaited_once_with(item)
     assert store.mark_reconciliation_required.await_count == 2
+    assert not slots.locked()
+    assert dispatch_event.is_set()
+
+
+@pytest.mark.asyncio
+async def test_reconciliation_persistence_retry_is_bounded() -> None:
+    from execution_plane import worker
+
+    item = WorkItem(id=uuid4(), client_id="test-client", claim_owner_id=uuid4(), claim_generation=1)
+    store = AsyncMock(spec=WorkStore)
+    store.mark_reconciliation_required.side_effect = RuntimeError("database unavailable")
+
+    with pytest.raises(TimeoutError):
+        await worker._mark_reconciliation_required(
+            store,
+            item,
+            "database unavailable",
+            retry_interval_seconds=0,
+            retry_timeout_seconds=0,
+        )
+
+    store.mark_reconciliation_required.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_reconciliation_persistence_stops_when_claim_is_retired() -> None:
+    from execution_plane import worker
+
+    item = WorkItem(id=uuid4(), client_id="test-client", claim_owner_id=uuid4(), claim_generation=1)
+    store = AsyncMock(spec=WorkStore)
+    store.mark_reconciliation_required.side_effect = StaleClaimError("Retired claim")
+
+    with pytest.raises(StaleClaimError):
+        await worker._mark_reconciliation_required(
+            store,
+            item,
+            "database unavailable",
+            retry_interval_seconds=0,
+            retry_timeout_seconds=1,
+        )
+
+    store.mark_reconciliation_required.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_dispatch_releases_slot_when_reconciliation_retry_expires(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from execution_plane import worker
+
+    monkeypatch.setattr(worker, "RECONCILIATION_PERSISTENCE_RETRY_INTERVAL_SECONDS", 0)
+    monkeypatch.setattr(worker, "CLAIM_LEASE_SECONDS", 0)
+    item = WorkItem(
+        id=uuid4(),
+        client_id="test-client",
+        status=WorkItemStatus.CLAIMED,
+        execution_target_id=uuid4(),
+        created_at=datetime.now(UTC),
+        claim_owner_id=uuid4(),
+        claim_generation=1,
+    )
+    store = AsyncMock(spec=WorkStore)
+    store.mark_reconciliation_required.side_effect = RuntimeError("database unavailable")
+    manager = SimpleNamespace(dispatch=AsyncMock(side_effect=RuntimeError("dispatch failed")))
+    target = SimpleNamespace(backend_type=BackendType.KUBERNETES)
+    slots = asyncio.BoundedSemaphore(1)
+    await slots.acquire()
+    dispatch_event = asyncio.Event()
+
+    await worker._dispatch_item(
+        item,
+        store,
+        _TargetStore(target),
+        _Registry(manager),
+        SimpleNamespace(dispatch_retry_backoff_seconds=0),
+        slots,
+        dispatch_event,
+    )
+
+    store.mark_reconciliation_required.assert_awaited_once()
     assert not slots.locked()
     assert dispatch_event.is_set()
 

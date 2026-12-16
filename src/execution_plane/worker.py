@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import time
 from typing import TYPE_CHECKING, Any
 
 import asyncpg  # type: ignore[import-untyped]
@@ -30,7 +31,7 @@ from execution_plane.resource_monitor.monitor import ResourceMonitor
 from execution_plane.runtime import run_until_shutdown
 from execution_plane.store_errors import StaleClaimError
 from execution_plane.work_item.errors import WorkItemNotFoundError
-from execution_plane.work_item.work_item_store import WorkStore
+from execution_plane.work_item.work_item_store import CLAIM_LEASE_SECONDS, WorkStore
 from execution_plane.work_item.work_scheduler import WorkScheduler
 from execution_plane.worker_manager.vanilla_k8s.manager import (
     NodeExecutionError,
@@ -52,15 +53,19 @@ logger = structlog.stdlib.get_logger(__name__)
 
 POLL_INTERVAL_SECONDS = 5
 NOTIFY_CHANNEL = "execution_plane_work_items"
+RECONCILIATION_PERSISTENCE_RETRY_INTERVAL_SECONDS = 5
 
 
 async def _mark_reconciliation_required(
     work_progress: WorkStore,
     item: WorkItem,
     reason: str,
-    retry_backoff_seconds: float,
+    retry_interval_seconds: float,
+    retry_timeout_seconds: float,
 ) -> None:
-    """Retry an unknown-outcome transition until it is durably persisted."""
+    """Retry an unknown-outcome transition until the claim lease expires."""
+    retry_deadline = time.monotonic() + retry_timeout_seconds
+    logged_failure_traceback = False
     while True:
         try:
             await work_progress.mark_reconciliation_required(
@@ -70,14 +75,27 @@ async def _mark_reconciliation_required(
                 claim_generation=item.claim_generation,
             )
             return
+        except (WorkItemNotFoundError, StaleClaimError):
+            raise
         except asyncio.CancelledError:
             raise
-        except Exception:
-            logger.exception(
-                "Work item reconciliation state could not be persisted; retrying",
-                work_item_id=str(item.id),
-            )
-            await asyncio.sleep(retry_backoff_seconds)
+        except Exception as exc:
+            if not logged_failure_traceback:
+                logger.exception(
+                    "Work item reconciliation state could not be persisted; retrying",
+                    work_item_id=str(item.id),
+                )
+                logged_failure_traceback = True
+            else:
+                logger.warning(
+                    "Work item reconciliation state still could not be persisted; retrying",
+                    work_item_id=str(item.id),
+                    error_type=type(exc).__name__,
+                )
+            if time.monotonic() >= retry_deadline:
+                error = "Work item reconciliation state could not be persisted before the claim lease expired"
+                raise TimeoutError(error) from exc
+            await asyncio.sleep(retry_interval_seconds)
 
 
 async def _process_item(  # noqa: C901, PLR0912 - dispatch outcomes have distinct persistence transitions
@@ -176,14 +194,21 @@ async def _process_item(  # noqa: C901, PLR0912 - dispatch outcomes have distinc
         )
         logger.info("Node cancellation was confirmed", work_item_id=wi_id, execution_started=execution_started)
     except WorkloadOutcomeUnknownError as exc:
-        await _mark_reconciliation_required(work_progress, item, str(exc), settings.dispatch_retry_backoff_seconds)
+        await _mark_reconciliation_required(
+            work_progress,
+            item,
+            str(exc),
+            RECONCILIATION_PERSISTENCE_RETRY_INTERVAL_SECONDS,
+            CLAIM_LEASE_SECONDS,
+        )
         logger.exception("Work item requires outcome reconciliation", work_item_id=wi_id, error=str(exc))
     except Exception as e:
         await _mark_reconciliation_required(
             work_progress,
             item,
             "Worker failed after dispatch began; the execution outcome is unknown",
-            settings.dispatch_retry_backoff_seconds,
+            RECONCILIATION_PERSISTENCE_RETRY_INTERVAL_SECONDS,
+            CLAIM_LEASE_SECONDS,
         )
         logger.exception("Worker outcome needs reconciliation", work_item_id=wi_id, error_type=type(e).__name__)
 
