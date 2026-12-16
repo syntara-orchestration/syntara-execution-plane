@@ -47,12 +47,15 @@ class CompletionNotifier:
     async def run(self, work_store: WorkStore) -> None:
         """Continuously retry due work-item completion notifications; delivery failure never loses results."""
         while True:
-            items = await work_store.claim_work_items_that_need_completion_notification()
-            if not items:
-                await asyncio.sleep(DELIVERY_POLL_SECONDS)
-                continue
-            for item in items:
-                await self._deliver_one(work_store, item)
+            try:
+                items = await work_store.claim_work_items_that_need_completion_notification()
+                for item in items:
+                    await self._deliver_one(work_store, item)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.exception("Completion notification processing failed, will retry")
+            await asyncio.sleep(DELIVERY_POLL_SECONDS)
 
     async def _deliver_one(self, work_store: WorkStore, item: WorkItem) -> None:
         if not self._client.configured:

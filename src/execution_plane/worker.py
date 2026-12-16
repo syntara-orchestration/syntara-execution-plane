@@ -54,6 +54,32 @@ POLL_INTERVAL_SECONDS = 5
 NOTIFY_CHANNEL = "execution_plane_work_items"
 
 
+async def _mark_reconciliation_required(
+    work_progress: WorkStore,
+    item: WorkItem,
+    reason: str,
+    retry_backoff_seconds: float,
+) -> None:
+    """Retry an unknown-outcome transition until it is durably persisted."""
+    while True:
+        try:
+            await work_progress.mark_reconciliation_required(
+                item.id,
+                reason,
+                claim_owner_id=item.claim_owner_id,
+                claim_generation=item.claim_generation,
+            )
+            return
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception(
+                "Work item reconciliation state could not be persisted; retrying",
+                work_item_id=str(item.id),
+            )
+            await asyncio.sleep(retry_backoff_seconds)
+
+
 async def _process_item(  # noqa: C901, PLR0912 - dispatch outcomes have distinct persistence transitions
     item: WorkItem,
     work_progress: WorkStore,
@@ -150,19 +176,14 @@ async def _process_item(  # noqa: C901, PLR0912 - dispatch outcomes have distinc
         )
         logger.info("Node cancellation was confirmed", work_item_id=wi_id, execution_started=execution_started)
     except WorkloadOutcomeUnknownError as exc:
-        await work_progress.mark_reconciliation_required(
-            item.id,
-            str(exc),
-            claim_owner_id=claim_owner_id,
-            claim_generation=claim_generation,
-        )
+        await _mark_reconciliation_required(work_progress, item, str(exc), settings.dispatch_retry_backoff_seconds)
         logger.exception("Work item requires outcome reconciliation", work_item_id=wi_id, error=str(exc))
     except Exception as e:
-        await work_progress.mark_reconciliation_required(
-            item.id,
+        await _mark_reconciliation_required(
+            work_progress,
+            item,
             "Worker failed after dispatch began; the execution outcome is unknown",
-            claim_owner_id=claim_owner_id,
-            claim_generation=claim_generation,
+            settings.dispatch_retry_backoff_seconds,
         )
         logger.exception("Worker outcome needs reconciliation", work_item_id=wi_id, error_type=type(e).__name__)
 
@@ -183,6 +204,10 @@ async def _dispatch_item(
         # Cancellation/deletion may retire a claim while its dispatch task is
         # still unwinding. That task must not stop the worker's other loops.
         logger.info("Work item dispatch claim was retired", work_item_id=str(item.id))
+    except asyncio.CancelledError:
+        raise
+    except Exception:
+        logger.exception("Work item dispatch failed", work_item_id=str(item.id))
     finally:
         slots.release()
         dispatch_event.set()

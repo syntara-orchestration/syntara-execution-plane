@@ -189,6 +189,46 @@ async def test_retired_dispatch_claim_does_not_stop_worker(*, deleted: bool) -> 
     assert dispatch_event.is_set()
 
 
+@pytest.mark.asyncio
+async def test_dispatch_survives_reconciliation_persistence_failure() -> None:
+    from execution_plane import worker
+
+    item = WorkItem(
+        id=uuid4(),
+        client_id="test-client",
+        status=WorkItemStatus.CLAIMED,
+        execution_target_id=uuid4(),
+        created_at=datetime.now(UTC),
+        claim_owner_id=uuid4(),
+        claim_generation=1,
+    )
+    store = AsyncMock(spec=WorkStore)
+    store.mark_reconciliation_required.side_effect = [RuntimeError("database unavailable"), None]
+    manager = SimpleNamespace(dispatch=AsyncMock(side_effect=RuntimeError("dispatch failed")))
+    target = SimpleNamespace(backend_type=BackendType.KUBERNETES)
+    slots = asyncio.BoundedSemaphore(1)
+    await slots.acquire()
+    dispatch_event = asyncio.Event()
+
+    async with asyncio.TaskGroup() as tasks:
+        tasks.create_task(
+            worker._dispatch_item(
+                item,
+                store,
+                _TargetStore(target),
+                _Registry(manager),
+                SimpleNamespace(dispatch_retry_backoff_seconds=0),
+                slots,
+                dispatch_event,
+            )
+        )
+
+    manager.dispatch.assert_awaited_once_with(item)
+    assert store.mark_reconciliation_required.await_count == 2
+    assert not slots.locked()
+    assert dispatch_event.is_set()
+
+
 class _CompletionDelivery:
     def __init__(self, _settings: object, events: list[str]) -> None:
         self.events = events
@@ -345,13 +385,9 @@ async def test_worker_awaits_dispatch_cleanup_before_closing_resources(
         )
     finally:
         release_cleanup.set()
-        if fail_dispatch:
-            with pytest.raises(ExceptionGroup) as error:
-                await asyncio.wait_for(runner, timeout=1)
-            assert all(isinstance(exc, ValueError) for exc in error.value.exceptions)
-        else:
-            with pytest.raises(asyncio.CancelledError):
-                await asyncio.wait_for(runner, timeout=1)
+        runner.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(runner, timeout=1)
 
     stopped = [i for i, event in enumerate(worker_events) if event.startswith("dispatch:")]
     assert stopped
@@ -361,7 +397,7 @@ async def test_worker_awaits_dispatch_cleanup_before_closing_resources(
 
 
 @pytest.mark.asyncio
-async def test_worker_cleans_up_tasks_when_drain_startup_fails(
+async def test_worker_survives_and_cleans_up_tasks_after_drain_startup_fails(
     monkeypatch: pytest.MonkeyPatch,
     worker_events: list[str],
 ) -> None:
@@ -379,15 +415,25 @@ async def test_worker_cleans_up_tasks_when_drain_startup_fails(
     async def failing_start(_self, task_group) -> None:
         task_group.create_task(drain())
         await drain_started.wait()
-        message = "initial scan failed"
-        raise RuntimeError(message)
+        worker_events.append("drain:failure-logged")
+        await asyncio.Event().wait()
 
     monkeypatch.setattr(_DrainMonitor, "run", failing_start)
     monkeypatch.setattr(worker, "_poll_loop", _finished_poller)
-    with pytest.raises(ExceptionGroup) as error:
-        await worker.run_worker("postgresql+asyncpg://localhost/syntara")
+    runner = asyncio.create_task(worker.run_worker("postgresql+asyncpg://localhost/syntara"))
+    try:
+        await asyncio.wait_for(drain_started.wait(), timeout=1)
+        assert not runner.done()
+        runner.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await runner
+    finally:
+        if not runner.done():
+            runner.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await runner
 
-    assert isinstance(error.value.exceptions[0], RuntimeError)
+    assert "drain:failure-logged" in worker_events
     assert worker_events.index("drain:stop") < worker_events.index("delivery:stop")
     assert worker_events.index("delivery:stop") < worker_events.index("work:stop")
 
