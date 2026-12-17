@@ -275,7 +275,7 @@ class VanillaK8sWorkerManager(WorkerManagerBase):
                 attempt_id=context.attempt_id,
                 startup=self._settings.node_startup_seconds,
                 grace=self._settings.node_grace_seconds,
-                runtime_tls_fs_group=self._settings.runtime_tls_fs_group_for_namespace(
+                runtime_tls_fs_group=self._settings.runtime_tls_fs_group_override_for_namespace(
                     context.target_config["namespace"]
                 ),
                 cancelled=cancelled,

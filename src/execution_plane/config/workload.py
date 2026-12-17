@@ -19,11 +19,9 @@ class NodeLifecycleSettings(BaseSettings):
 
     node_startup_seconds: int = Field(default=120, validation_alias="EP_NODE_STARTUP_SECONDS", ge=1)
     node_grace_seconds: int = Field(default=30, validation_alias="EP_NODE_GRACE_SECONDS", ge=1)
-    runtime_tls_fs_group: int = Field(
-        default=65532,
+    runtime_tls_fs_group: _RuntimeTlsFsGroup | None = Field(
+        default=None,
         validation_alias="EP_RUNTIME_TLS_FS_GROUP",
-        ge=1,
-        le=2_147_483_647,
     )
     runtime_tls_fs_groups: dict[str, _RuntimeTlsFsGroup] = Field(
         default_factory=dict,
@@ -40,8 +38,8 @@ class NodeLifecycleSettings(BaseSettings):
                 raise ValueError(message)
         return values
 
-    def runtime_tls_fs_group_for_namespace(self, namespace: str) -> int:
-        """Select a namespace override, falling back to the worker-wide value."""
+    def runtime_tls_fs_group_override_for_namespace(self, namespace: str) -> int | None:
+        """Return a configured namespace or worker-wide override, if present."""
         return self.runtime_tls_fs_groups.get(namespace, self.runtime_tls_fs_group)
 
 

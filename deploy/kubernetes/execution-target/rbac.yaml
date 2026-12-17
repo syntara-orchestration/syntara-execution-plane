@@ -2,7 +2,8 @@
 # Applied by tools/deploy_kind_execution_target.py, the CI kind job, and
 # tools/ci/konflux-prepare-execution-plane.sh.
 # Namespaced Role: vanilla-k8s transport (Jobs, workload TLS Secrets, list Pods,
-# pods/portforward, NetworkPolicies). ClusterRole: Resource Monitor namespace GET.
+# pods/portforward, NetworkPolicies). ClusterRole: Resource Monitor and workload
+# fsGroup selection namespace GET.
 # Do not add Pod create or logs.
 ---
 apiVersion: v1
