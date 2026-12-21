@@ -88,7 +88,7 @@ check-openapi-contracts:
 # requirements-build.txt is the PEP 517 backends needed to build those sdists
 # offline (setuptools, hatchling, cython, ...).
 sync-requirements:
-	uv export --frozen --python=3.12 --no-dev --no-editable --no-emit-package colorama --no-emit-package execution-plane-client --no-emit-workspace --output-file requirements.txt >/dev/null
+	uv export --frozen --python=3.12 --no-dev --group e2e --no-editable --no-emit-package colorama --no-emit-package execution-plane-client --no-emit-workspace --output-file requirements.txt >/dev/null
 	uv run tools/ci/filter_requirements_hashes.py
 	uvx --from pybuild-deps==0.6.1 --python 3.12 pybuild-deps compile --generate-hashes -o requirements-build.txt requirements.txt
 

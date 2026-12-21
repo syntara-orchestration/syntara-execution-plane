@@ -224,6 +224,7 @@ hatchling==1.33.0 \
     #   opentelemetry-semantic-conventions
     #   pydantic
     #   pydantic-settings
+    #   pygments
     #   referencing
     #   starlette
     #   structlog
@@ -250,9 +251,9 @@ maturin==1.16.0 \
     #   pydantic-core
     #   rpds-py
     #   watchfiles
-packaging==26.4 \
-    --hash=sha256:81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2 \
-    --hash=sha256:c4b671c41ddb9bf26e543c37723610d28fb6bf7affc4da17cf048d419d2c062a
+packaging==26.3 \
+    --hash=sha256:94edc256424af38762eb31306eed28beb9f0efc50a8837492c9d6fd6004aed79 \
+    --hash=sha256:d7193f7c8e4e93f444fde0262bf90af30e16fa0ad0ad44cb553c87339b23cd1c
     # via
     #   hatchling
     #   setuptools-scm
@@ -274,9 +275,9 @@ pkgconfig==1.6.0 \
     --hash=sha256:4a5a6631ce937fafac457104a40d558785a658bbdca5c49b6295bc3fd651907f \
     --hash=sha256:98e71754855e9563838d952a160eb577edabb57782e49853edb5381927e6bea1
     # via aiohttp
-pluggy==1.7.0 \
-    --hash=sha256:7dd7b0d8832ba3cb632c306926ded123429211b83641b35dc5c41ad2d34f9bec \
-    --hash=sha256:d1eaa46ebb595891b860ab086b4d09c8588af65ebd4361b8e8f4bb8920b90ba8
+pluggy==1.6.0 \
+    --hash=sha256:7dcc130b76258d33b90f61b658791dede3486c3e6bfb003ee5c9bfb396dd22f3 \
+    --hash=sha256:e920276dd6813095e9377c0bc5566d94c932c33b27a3e3945d8389c374dd4746
     # via hatchling
 poetry-core==2.5.0 \
     --hash=sha256:81d04c9253b19d0604718268d781867c8f7b2128e5b25bbf1e84141eec6b89c4 \
@@ -303,7 +304,9 @@ setuptools-scm==10.3.4 \
     # via
     #   anyio
     #   hatch-vcs
+    #   iniconfig
     #   pluggy
+    #   pytest
     #   setuptools-rust
     #   urllib3
 setuptools-scm==7.1.0 \
@@ -360,6 +363,7 @@ setuptools==84.2.1 \
     #   googleapis-common-protos
     #   greenlet
     #   grpcio
+    #   iniconfig
     #   mako
     #   markupsafe
     #   maturin
@@ -369,6 +373,7 @@ setuptools==84.2.1 \
     #   propcache
     #   pycparser
     #   pyjwt
+    #   pytest
     #   python-dateutil
     #   python-dotenv
     #   pyyaml
