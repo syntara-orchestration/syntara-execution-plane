@@ -84,8 +84,10 @@ def delete_work_item_resources(  # noqa: C901, PLR0911 - verify each resource bo
             if exc.status != HTTPStatus.NOT_FOUND:
                 raise
         else:
-            if not _owned_metadata(policy.metadata, item) or not policy.metadata.uid:
+            if not _owned_metadata(policy.metadata, item) or not (policy.metadata and policy.metadata.uid):
                 return False
+            assert policy.metadata is not None  # noqa: S101 - guarded above
+            assert policy.metadata.uid is not None  # noqa: S101 - guarded above
             network.delete_namespaced_network_policy(
                 policy_name,
                 namespace,

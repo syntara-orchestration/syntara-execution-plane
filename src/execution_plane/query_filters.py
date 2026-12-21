@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import re
 from datetime import UTC, datetime
-from enum import Enum
+from enum import Enum, StrEnum
 from typing import Any
 from uuid import UUID
 
@@ -55,7 +55,7 @@ def query_column(model: type[SQLModel], field: str) -> Any:  # noqa: ANN401 - SQ
     return getattr(model, getattr(model, "__query_field_aliases__", {}).get(field, field))
 
 
-class FilterOperator(str, Enum):
+class FilterOperator(StrEnum):
     """Adapted from syntara.core.utils.filters.FilterOperator.
 
     Supported filter operators for query parameters.

@@ -15,7 +15,7 @@ before the pagination helper trims the extra row, following Syntara's pipeline.
 from __future__ import annotations
 
 from datetime import datetime
-from enum import Enum
+from enum import Enum, StrEnum
 from typing import Any
 from uuid import UUID
 
@@ -25,7 +25,7 @@ from sqlmodel import SQLModel, asc, desc
 from execution_plane.query_filters import column_python_type, query_column
 
 
-class SortDirection(str, Enum):
+class SortDirection(StrEnum):
     """Adapted from syntara.core.utils.cursor.SortDirection.
 
     Sort direction enumeration.

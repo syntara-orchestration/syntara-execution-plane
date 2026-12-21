@@ -485,7 +485,7 @@ def run_job(  # noqa: C901, PLR0912, PLR0915 - one owned cold-start allocation
                 try:
                     network_api.create_namespaced_network_policy(
                         namespace,
-                        policy_body_value,
+                        policy_body_value,  # type: ignore[arg-type]
                         _request_timeout=15,
                     )
                     policy_owned = True
@@ -497,8 +497,18 @@ def run_job(  # noqa: C901, PLR0912, PLR0915 - one owned cold-start allocation
                         namespace,
                         _request_timeout=15,
                     )
-                    actual = existing_policy.spec.pod_selector.match_labels or {}
-                    existing_labels = existing_policy.metadata.labels or {}
+                    # New kubernetes client (37+) types spec/pod_selector/metadata as Optional
+                    spec = existing_policy.spec
+                    if spec is None or spec.pod_selector is None:
+                        message = "Existing workload NetworkPolicy is missing spec.pod_selector"
+                        raise TransportError(message) from None
+                    pod_selector = spec.pod_selector
+                    actual = pod_selector.match_labels or {}
+                    existing_labels = (
+                        existing_policy.metadata.labels
+                        if existing_policy.metadata and existing_policy.metadata.labels
+                        else {}
+                    )
                     if (
                         actual.get("execution-plane.syntara.io/work-item") != identity
                         or actual.get("execution-plane.syntara.io/attempt") != attempt_id
@@ -511,7 +521,7 @@ def run_job(  # noqa: C901, PLR0912, PLR0915 - one owned cold-start allocation
                 try:
                     job = batch_api.create_namespaced_job(
                         namespace,
-                        job_body(
+                        job_body(  # type: ignore[arg-type]
                             name,
                             identity,
                             attempt_id,
@@ -535,7 +545,7 @@ def run_job(  # noqa: C901, PLR0912, PLR0915 - one owned cold-start allocation
                     try:
                         api.create_namespaced_secret(
                             namespace,
-                            _runtime_tls_secret_body(
+                            _runtime_tls_secret_body(  # type: ignore[arg-type]
                                 tls_secret_name,
                                 identity=identity,
                                 attempt_id=attempt_id,

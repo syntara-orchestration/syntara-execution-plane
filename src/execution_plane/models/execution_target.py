@@ -60,7 +60,7 @@ class ExecutionTarget(SQLModel, table=True):
     )
     endpoint: str
     placement: ExecutionTargetPlacementTypes = Field(
-        sa_type=DiscriminatedJSONB(ExecutionTargetPlacement),  # type: ignore[arg-type, call-overload]
+        sa_type=DiscriminatedJSONB(ExecutionTargetPlacement),  # type: ignore[arg-type]
         sa_column_kwargs={"nullable": False},
         discriminator="type",
     )

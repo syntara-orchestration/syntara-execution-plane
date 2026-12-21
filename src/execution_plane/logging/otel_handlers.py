@@ -6,11 +6,47 @@ import logging
 
 import structlog
 from opentelemetry.exporter.otlp.proto.http._log_exporter import OTLPLogExporter
-from opentelemetry.sdk._logs import LoggerProvider, LoggingHandler
+from opentelemetry.sdk._logs import LoggerProvider
 from opentelemetry.sdk._logs.export import BatchLogRecordProcessor
 from opentelemetry.sdk.resources import Resource
 
 from execution_plane.config.settings import get_settings
+
+try:
+    from opentelemetry.sdk._logs import LoggingHandler as _OtelLoggingHandler  # type: ignore[attr-defined, unused-ignore]
+except ImportError:  # OTEL 1.46+ removed LoggingHandler; fall back to local implementation
+    _OtelLoggingHandler = None
+
+# Minimal fallback that mirrors the removed OTEL LoggingHandler so OTEL logging
+# still works when the SDK no longer ships it (1.46+). It forwards stdlib
+# LogRecords to the OTEL Logger obtained from the provider.
+if _OtelLoggingHandler is None:
+
+    class _FallbackLoggingHandler(logging.Handler):
+        """Stdlib handler that emits to an OTEL LoggerProvider (OTEL <1.46 compat)."""
+
+        def __init__(
+            self,
+            level: int = logging.NOTSET,
+            logger_provider: LoggerProvider | None = None,
+        ) -> None:
+            super().__init__(level=level)
+            self.logger_provider = logger_provider
+            # OTEL API logger — provider.get() returns an APILogger
+            self._otel_logger = logger_provider.get_logger("execution_plane") if logger_provider else None
+
+        def emit(self, record: logging.LogRecord) -> None:
+            if self._otel_logger is None:
+                return
+            try:
+                body = self.format(record) if self.formatter else record.getMessage()
+                self._otel_logger.emit(body=body)
+            except Exception:  # noqa: BLE001 - fallback handler must not lose log records
+                self.handleError(record)
+
+    LoggingHandler: type[logging.Handler] = _FallbackLoggingHandler
+else:
+    LoggingHandler = _OtelLoggingHandler
 
 logger = structlog.stdlib.get_logger(__name__)
 
@@ -21,7 +57,7 @@ def create_otel_handler() -> logging.Handler | None:
         return None
 
     exporter = create_otlp_exporter()
-    return LoggingHandler(
+    return LoggingHandler(  # type: ignore[call-arg]
         level=logging.NOTSET,
         logger_provider=_create_logger_provider(exporter),
     )
