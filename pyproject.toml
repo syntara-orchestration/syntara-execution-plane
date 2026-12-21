@@ -80,6 +80,9 @@ dev = [
     "pytest-timeout>=2.3.0",
     "ruff>=0.14.0,<0.14.4",
 ]
+e2e = [
+    "pytest>=9.0.0,<10.0.0",
+]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

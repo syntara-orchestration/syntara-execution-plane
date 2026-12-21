@@ -65,17 +65,19 @@ def test_sdk_script_image_matches_ep_contracts_release() -> None:
         for dependency in project["project"]["dependencies"]
         if dependency.startswith("syntara-plugin-contracts==")
     )
+    requirements = (Path(__file__).parents[1] / "requirements.txt").read_text()
     containerfile = (Path(__file__).parent / "fixtures" / "sdk_script" / "Containerfile").read_text()
     e2e_harness = (Path(__file__).parents[1] / "tools" / "konflux-run-e2e.sh").read_text()
+    requirement_match = re.search(r"^(syntara-plugin-contracts==[^\s\\]+)", requirements, re.MULTILINE)
     match = re.search(
         r'^RUN pip install --no-cache-dir "(syntara-plugin-contracts==[^"\n]+)"$', containerfile, re.MULTILINE
     )
-    e2e_match = re.search(r'--with "(syntara-plugin-contracts==[^"\n]+)"', e2e_harness)
 
+    assert requirement_match is not None
     assert match is not None
-    assert e2e_match is not None
+    assert requirement_match.group(1) == dependency
     assert match.group(1) == dependency
-    assert e2e_match.group(1) == dependency
+    assert '--with-requirements "${REPO_ROOT}/requirements.txt"' in e2e_harness
 
 
 def test_python_script_result_matches_ao_output_contract() -> None:
