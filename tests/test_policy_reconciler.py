@@ -99,8 +99,16 @@ class _FakeNetworkingApi:
 
     def list_namespaced_network_policy(
         self, namespace: str, *, label_selector: str | None = None, _request_timeout: int | None = None
-    ) -> client.V1NetworkPolicyList:
-        return client.V1NetworkPolicyList(items=self._policies)
+    ) -> client.V1NetworkPolicyList:  # type: ignore[return]
+        # kubernetes 37 validates items as V1NetworkPolicy with Pydantic — the tests
+        # use lightweight _Policy fakes that only provide metadata. Return a simple
+        # namespace object with an .items attribute instead of constructing the real
+        # V1NetworkPolicyList, which the reconciler only uses as a container.
+        class _List:
+            def __init__(self, items: list[_Policy]) -> None:
+                self.items = items
+
+        return _List(self._policies)  # type: ignore[return-value]
 
     def delete_namespaced_network_policy(self, name: str, namespace: str, _request_timeout: int | None = None) -> None:
         self.deleted.append(name)
@@ -127,9 +135,14 @@ class _FakePodApi:
 
     def list_namespaced_pod(
         self, namespace: str, *, label_selector: str | None = None, _request_timeout: int | None = None
-    ) -> client.V1PodList:
-        job_name = label_selector.split("=", 1)[1]
-        return client.V1PodList(items=self._pods_by_job.get(job_name, []))
+    ) -> client.V1PodList:  # type: ignore[return]
+        job_name = label_selector.split("=", 1)[1] if label_selector else ""
+
+        class _PodList:
+            def __init__(self, items: list[object]) -> None:
+                self.items = items
+
+        return _PodList(self._pods_by_job.get(job_name, []))  # type: ignore[return-value]
 
 
 def _install_apis(
