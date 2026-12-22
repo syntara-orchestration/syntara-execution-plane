@@ -10,8 +10,12 @@ import pytest
 
 from execution_plane.api.auth import ServiceIdentity, get_service_identity
 from execution_plane.api.main import create_app
+from execution_plane.cluster.cluster_store import ClusterNotReactivatableError
 from execution_plane.commands.targets import TargetHealthCommandHandler, TargetUpdateCommandHandler
-from execution_plane.execution_target.execution_target_store import TargetNotEligibleForDefaultError
+from execution_plane.execution_target.execution_target_store import (
+    TargetNotEligibleForDefaultError,
+    TargetNotReactivatableError,
+)
 from execution_plane.work_item.work_item_store import WorkStore
 from execution_plane_client.commands.base import CommandPayload
 from execution_plane_client.commands.bulk_work import WorkCancelBulk, WorkDeleteBulk
@@ -124,9 +128,17 @@ async def test_ingress_rejects_before_domain_effects(change, status):
     assert "private-secret" not in response.text
 
 
-async def test_ingress_maps_ineligible_default_promotion_to_conflict(monkeypatch):
+@pytest.mark.parametrize(
+    "error",
+    [
+        TargetNotEligibleForDefaultError,
+        ClusterNotReactivatableError,
+        TargetNotReactivatableError,
+    ],
+)
+async def test_ingress_maps_resource_state_conflicts_to_conflict(monkeypatch, error):
     async def reject_promotion(*_args: object, **_kwargs: object) -> None:
-        raise TargetNotEligibleForDefaultError(uuid4())
+        raise error(uuid4())
 
     monkeypatch.setattr(TargetUpdateCommandHandler, "handle", reject_promotion)
     app = create_app()

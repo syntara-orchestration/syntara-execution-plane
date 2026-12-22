@@ -15,6 +15,7 @@ from execution_plane.credential_resolution.errors import CredentialResolutionErr
 from execution_plane.execution_target.execution_target_store import (
     DefaultExecutionTargetError,
     ExecutionTargetStore,
+    TargetNotReactivatableError,
 )
 from execution_plane.models.cluster import Cluster
 from execution_plane.models.execution_target import ExecutionTarget
@@ -31,7 +32,7 @@ from execution_plane_client.errors import ProtocolConflict, UnsupportedCommand
 from execution_plane_client.handlers import HandlingResult
 from execution_plane_client.models.execution_target import ExecutionTargetPlacement
 from execution_plane_client.protocol import MessageEnvelope, ResourceReference
-from execution_plane_client.types import BackendType
+from execution_plane_client.types import BackendType, TargetStatus
 
 
 def _validated_payload[T: CommandPayload](payload: CommandPayload, expected: type[T]) -> T:
@@ -114,6 +115,12 @@ class TargetUpdateCommandHandler:
             if command.placement is not None and command.placement.type != target.placement.type:
                 raise ProtocolConflict
             target_store = ExecutionTargetStore.from_transaction(session)
+            if command.enabled is True:
+                if target.status is TargetStatus.DRAINING:
+                    await target_store.reactivate(command.resource_id, updated_by=SYSTEM_ACTOR_ID)
+                if target.status is TargetStatus.FAILED:
+                    raise TargetNotReactivatableError(target.id)
+
             await target_store.update(
                 command.resource_id,
                 updated_by=SYSTEM_ACTOR_ID,

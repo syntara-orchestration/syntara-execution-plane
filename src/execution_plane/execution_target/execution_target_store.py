@@ -54,6 +54,14 @@ class TargetNotEligibleForDefaultError(ValueError):
         super().__init__(f"Execution target {target_id} is not eligible to become the default")
 
 
+class TargetNotReactivatableError(ValueError):
+    """Raised when a target cannot transition back to ACTIVE."""
+
+    def __init__(self, target_id: uuid.UUID) -> None:
+        """Identify the non-reactivatable target."""
+        super().__init__(f"Execution target {target_id} is not draining and cannot be reactivated")
+
+
 class ClusterNotAvailableError(ValueError):
     """Raised when a target is created for a Cluster that cannot accept targets."""
 
@@ -369,6 +377,8 @@ class ExecutionTargetStore(StoreBase):
                 target = await session.get(ExecutionTarget, target_id, with_for_update=True)
                 if target is None:
                     raise ExecutionTargetNotFoundError(target_id)  # noqa: TRY301
+                if target.status is not TargetStatus.DRAINING:
+                    raise TargetNotReactivatableError(target_id)  # noqa: TRY301
                 target.enabled = True
                 target.status = TargetStatus.ACTIVE
                 target.status_message = None

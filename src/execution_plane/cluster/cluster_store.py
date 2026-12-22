@@ -44,6 +44,14 @@ class ClusterNotEligibleForDefaultError(ValueError):
         super().__init__(f"Cluster {cluster_id} is not eligible to become the default")
 
 
+class ClusterNotReactivatableError(ValueError):
+    """Raised when a Cluster cannot transition back to ACTIVE."""
+
+    def __init__(self, cluster_id: uuid.UUID) -> None:
+        """Identify the non-reactivatable Cluster."""
+        super().__init__(f"Cluster {cluster_id} is not draining and cannot be reactivated")
+
+
 DEFAULT_ADVISORY_LOCK = 703571
 logger = structlog.stdlib.get_logger(__name__)
 
@@ -274,6 +282,8 @@ class ClusterStore(StoreBase):
                 cluster = await session.get(Cluster, cluster_id, with_for_update=True)
                 if cluster is None:
                     raise ClusterNotFoundError(cluster_id)  # noqa: TRY301
+                if cluster.status is not ClusterStatus.DRAINING:
+                    raise ClusterNotReactivatableError(cluster_id)  # noqa: TRY301
                 cluster.enabled = True
                 cluster.status = ClusterStatus.ACTIVE
                 cluster.status_message = None

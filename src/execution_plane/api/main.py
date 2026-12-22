@@ -22,7 +22,7 @@ from execution_plane.api.openapi import configure_command_openapi
 from execution_plane.api.pagination import (
     generate_response,
 )
-from execution_plane.cluster.cluster_store import DefaultClusterError
+from execution_plane.cluster.cluster_store import ClusterNotReactivatableError, DefaultClusterError
 from execution_plane.commands.clusters import ResourceNotFoundError
 from execution_plane.commands.context import EPCommandContext
 from execution_plane.commands.queries import EPResourceQueries
@@ -33,6 +33,7 @@ from execution_plane.execution_target.execution_target_store import (
     ClusterNotAvailableError,
     DefaultExecutionTargetError,
     TargetNotEligibleForDefaultError,
+    TargetNotReactivatableError,
 )
 from execution_plane.logging.command_payload import redacted_command_payload
 from execution_plane.logging.lifecycle import start_loggers, stop_loggers
@@ -225,7 +226,9 @@ def create_app() -> FastAPI:  # noqa: C901, PLR0915
             DuplicateWorkItemError,
             DefaultExecutionTargetError,
             ClusterNotAvailableError,
+            ClusterNotReactivatableError,
             TargetNotEligibleForDefaultError,
+            TargetNotReactivatableError,
         ):
             logger.warning(
                 "Command rejected because resource state conflicts with the request",
