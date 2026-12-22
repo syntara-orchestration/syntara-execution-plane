@@ -22,6 +22,7 @@ from execution_plane.credential_resolution.errors import CredentialResolutionErr
 from execution_plane.execution_target.execution_target_store import (
     DefaultExecutionTargetError,
     ExecutionTargetStore,
+    TargetNotReactivatableError,
 )
 from execution_plane.models.cluster import Cluster, ClusterStatus
 from execution_plane.models.execution_target import BackendType, ExecutionTarget, TargetStatus
@@ -82,6 +83,7 @@ class _FakeStore:
         self.target = target
         self.created: dict[str, object] | None = None
         self.activated: list[UUID] = []
+        self.reactivated: list[UUID] = []
         self.updated: list[dict[str, object]] = []
         self.defaults_set: list[UUID] = []
         self.delete_requested: list[UUID] = []
@@ -122,6 +124,11 @@ class _FakeStore:
 
     async def update(self, target_id: UUID, **kwargs: object) -> ExecutionTarget:
         self.updated.append({"target_id": target_id, **kwargs})
+        assert self.target is not None
+        return self.target
+
+    async def reactivate(self, target_id: UUID, *, updated_by: UUID) -> ExecutionTarget:
+        self.reactivated.append(target_id)
         assert self.target is not None
         return self.target
 
@@ -298,6 +305,46 @@ async def test_target_update_passes_enabled_changes_to_the_store(monkeypatch: py
     )
 
     assert store.updated[0]["enabled"] is False
+
+
+@pytest.mark.asyncio
+async def test_target_update_reactivates_a_draining_target(monkeypatch: pytest.MonkeyPatch) -> None:
+    cluster = _cluster()
+    target = _target(cluster_id=cluster.id)
+    target.status = TargetStatus.DRAINING
+    target.enabled = False
+    session = _Session(cluster=cluster, target=target)
+    store = _FakeStore(target=target)
+
+    await TargetUpdateCommandHandler().handle(
+        Mock(spec=MessageEnvelope),
+        TargetUpdate(resource_id=target.id, name="renamed", enabled=True),
+        _context(monkeypatch, session, store),
+    )
+
+    assert store.reactivated == [target.id]
+    assert store.updated[0]["name"] == "renamed"
+    assert store.updated[0]["enabled"] is True
+
+
+@pytest.mark.asyncio
+async def test_target_update_rejects_re_enabling_a_failed_target(monkeypatch: pytest.MonkeyPatch) -> None:
+    cluster = _cluster()
+    target = _target(cluster_id=cluster.id)
+    target.status = TargetStatus.FAILED
+    target.enabled = False
+    session = _Session(cluster=cluster, target=target)
+    store = _FakeStore(target=target)
+
+    with pytest.raises(TargetNotReactivatableError):
+        await TargetUpdateCommandHandler().handle(
+            Mock(spec=MessageEnvelope),
+            TargetUpdate(resource_id=target.id, enabled=True),
+            _context(monkeypatch, session, store),
+        )
+
+    assert store.reactivated == []
+    assert store.updated == []
 
 
 @pytest.mark.asyncio

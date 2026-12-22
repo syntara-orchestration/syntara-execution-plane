@@ -32,6 +32,9 @@ def _mutation(method: str) -> tuple[AsyncMock, tuple[object, ...], dict[str, obj
     if method == "create":
         args = (cluster.id, cluster.name, cluster.endpoint, cluster.credential_ref, actor)
     elif method in {"update", "reactivate"}:
+        if method == "reactivate":
+            cluster.status = ClusterStatus.DRAINING
+            cluster.enabled = False
         kwargs = {"updated_by": actor, "name": "changed"} if method == "update" else {"updated_by": actor}
     elif method == "activate":
         cluster.status = ClusterStatus.REGISTERING

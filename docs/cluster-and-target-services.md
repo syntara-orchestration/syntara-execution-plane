@@ -64,8 +64,9 @@ credential value only in memory.
 inside its registration transaction. Successful registration commits the Cluster
 as `ACTIVE`, even when it has no targets. `enabled` independently controls
 eligibility. `DRAINING` prevents new work and indicates graceful removal;
-`ERROR` records a failed drain. Re-registering a Cluster restores its `ACTIVE`
-state and desired configuration without reactivating its targets.
+re-enabling a `DRAINING` Cluster cancels the drain and restores `ACTIVE`.
+`ERROR` records a failed drain and is terminal; requests to enable an `ERROR`
+Cluster are rejected.
 
 #### Cluster lifecycle states
 
@@ -75,7 +76,6 @@ stateDiagram-v2
     REGISTERING --> ACTIVE : Registration commits
     ACTIVE --> DRAINING : Delete requested
     DRAINING --> ERROR : Drain fails
-    ERROR --> ACTIVE : Explicit cluster registration
     DRAINING --> ACTIVE : Explicit cluster registration
 ```
 
@@ -288,9 +288,9 @@ an individual target deletion, a single task is launched. `DrainMonitor.start`
 performs a recovery scan for persisted `DRAINING` Clusters and ExecutionTargets,
 and its monitor loop continues observing newly requested drains.
 
-If a drain operation fails irrecoverably, the affected Cluster or
-ExecutionTarget transitions to `ERROR`. `ERROR` is a terminal state requiring
-operator intervention to resolve.
+If a drain operation fails irrecoverably, the Cluster transitions to `ERROR` and
+the ExecutionTarget transitions to `FAILED`. These are terminal states requiring
+operator intervention to resolve; only a `DRAINING` entity can be re-enabled.
 
 ### ExecutionTarget deletion
 

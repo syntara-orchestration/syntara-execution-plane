@@ -7,7 +7,12 @@ from typing import TypedDict
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from execution_plane.cluster.cluster_store import DEFAULT_ADVISORY_LOCK, ClusterStore, DefaultClusterError
+from execution_plane.cluster.cluster_store import (
+    DEFAULT_ADVISORY_LOCK,
+    ClusterNotReactivatableError,
+    ClusterStore,
+    DefaultClusterError,
+)
 from execution_plane.commands.constants import SYSTEM_ACTOR_ID
 from execution_plane.commands.context import EPCommandContext
 from execution_plane.labels import user_labels
@@ -89,8 +94,10 @@ class ClusterRegisterCommandHandler:
             else:
                 if existing.is_default and not command.enabled:
                     raise DefaultClusterError
-                if existing.status is not ClusterStatus.ACTIVE:
+                if existing.status is ClusterStatus.DRAINING and command.enabled:
                     await store.reactivate(command.resource_id, updated_by=SYSTEM_ACTOR_ID)
+                if existing.status is ClusterStatus.ERROR and command.enabled:
+                    raise ClusterNotReactivatableError(existing.id)
             cluster = await store.update(
                 command.resource_id,
                 updated_by=SYSTEM_ACTOR_ID,
@@ -142,6 +149,11 @@ class ClusterUpdateCommandHandler:
             raise ResourceNotFoundError
         if (command.enabled is False or command.is_default is False) and existing.is_default:
             raise DefaultClusterError
+        if command.enabled is True:
+            if existing.status is ClusterStatus.DRAINING:
+                await cluster_store.reactivate(existing.id, updated_by=SYSTEM_ACTOR_ID)
+            if existing.status is ClusterStatus.ERROR:
+                raise ClusterNotReactivatableError(existing.id)
 
         cluster = await cluster_store.update(
             existing.id,
