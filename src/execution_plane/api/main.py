@@ -72,7 +72,11 @@ def _extract_filters(request: Request) -> dict[str, str]:
     See: syntara.core.services.base.BaseService.list_resources
     """
     excluded_params = {"limit", "cursor", "sort", "include_total"}
-    return {key: value for key, value in request.query_params.items() if key not in excluded_params}
+    filters = {key: value for key, value in request.query_params.items() if key not in excluded_params}
+    for key, value in filters.items():
+        if "\0" in key or "\0" in value:
+            raise HTTPException(status_code=422, detail="Filter key or value contains a NUL byte")
+    return filters
 
 
 @asynccontextmanager
