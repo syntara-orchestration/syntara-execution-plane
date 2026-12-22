@@ -45,7 +45,7 @@ RUN if [ -n "${PIP_FIND_LINKS:-}" ]; then \
         uv sync --frozen --no-dev --no-editable; \
     fi
 
-FROM registry.access.redhat.com/ubi9/ubi-minimal:latest@sha256:2d4c4551af6831dcd26bbf86108c4385de5183ec8fe6b5868f6f9640fe47f4ed AS runtime
+FROM registry.access.redhat.com/ubi9/ubi-minimal:latest@sha256:86638b0af48c43458a1f8ea850d0847137359b95d0db1615672affd49bf4e88b AS runtime
 
 ARG PRODUCT_VERSION="2026.8"
 ARG RELEASE="1"
@@ -55,6 +55,7 @@ USER 0
 
 RUN microdnf --disableplugin=subscription-manager install --setopt=install_weak_deps=0 --nodocs -y python3.12 python3.12-pip python3.12-cffi \
     && microdnf clean all
+
 
 RUN alternatives --install /usr/bin/python3 python3 /usr/bin/python3.12 1
 

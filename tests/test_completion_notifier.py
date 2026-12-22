@@ -211,3 +211,27 @@ async def test_run_processes_claimed_items_and_sleeps_when_idle(monkeypatch: pyt
 
     deliver_one.assert_awaited_once_with(service, item)
     assert service.claim_work_items_that_need_completion_notification.await_count == 3
+
+
+@pytest.mark.asyncio
+async def test_run_retries_after_database_claim_fails(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(event_delivery, "DELIVERY_POLL_SECONDS", 0)
+    delivery = event_delivery.CompletionNotifier(
+        Settings(
+            EP_DATABASE_URL="postgresql+asyncpg://user:password@localhost/test",
+            EP_COMPLETION_CALLBACK_URL="https://ao.test/v1/commands",
+        )
+    )
+    service = AsyncMock()
+    service.claim_work_items_that_need_completion_notification.side_effect = [
+        RuntimeError("database unavailable"),
+        [],
+        asyncio.CancelledError(),
+    ]
+    try:
+        with pytest.raises(asyncio.CancelledError):
+            await delivery.run(service)
+    finally:
+        await delivery.close()
+
+    assert service.claim_work_items_that_need_completion_notification.await_count == 3

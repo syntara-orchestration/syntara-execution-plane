@@ -1,0 +1,16 @@
+# Snyk (https://snyk.io) policy file, patches or ignores known vulnerabilities.
+version: v1.25.0
+ignore:
+  SNYK-PYTHON-HTTPX-23352778:
+    - '*':
+        reason: Snyk reports no direct upgrade or patch for httpx 0.28.1.
+  SNYK-PYTHON-HTTPX-23352826:
+    - '*':
+        reason: Snyk reports no direct upgrade or patch for httpx 0.28.1.
+  SNYK-PYTHON-PYYAML-23352466:
+    - '*':
+        reason: Snyk reports no direct upgrade or patch for PyYAML 6.0.3.
+exclude:
+  code:
+    - tools/work_item_client.py
+patch: {}

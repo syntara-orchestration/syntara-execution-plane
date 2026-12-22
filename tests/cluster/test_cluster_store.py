@@ -13,6 +13,7 @@ from sqlalchemy.orm import make_transient_to_detached
 from execution_plane.cluster.cluster_store import (
     ClusterNotEligibleForDefaultError,
     ClusterNotFoundError,
+    ClusterNotReactivatableError,
     ClusterStore,
     DefaultClusterError,
 )
@@ -496,6 +497,22 @@ async def test_reactivate_rolls_back_for_a_missing_cluster() -> None:
     with pytest.raises(ClusterNotFoundError):
         await store.reactivate(uuid.uuid4(), updated_by=uuid.uuid4())
 
+    assert session.rollbacks == 1
+    await store.close()
+
+
+@pytest.mark.asyncio
+async def test_reactivate_rejects_an_error_cluster() -> None:
+    cluster = _cluster(status=ClusterStatus.ERROR)
+    cluster.enabled = False
+    session = _Session(cluster=cluster)
+    store = _store(session)
+
+    with pytest.raises(ClusterNotReactivatableError):
+        await store.reactivate(cluster.id, updated_by=uuid.uuid4())
+
+    assert cluster.enabled is False
+    assert cluster.status is ClusterStatus.ERROR
     assert session.rollbacks == 1
     await store.close()
 

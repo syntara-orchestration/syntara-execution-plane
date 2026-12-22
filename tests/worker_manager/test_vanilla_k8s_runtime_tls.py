@@ -156,7 +156,7 @@ def test_run_job_provisions_tls_secret_and_uses_mutual_tls(monkeypatch) -> None:
     assert pod_spec["securityContext"]["fsGroup"] == 12345
     secret_volume = next(volume for volume in pod_spec["volumes"] if volume["name"] == "runtime-tls")
     secret_name = secret_volume["secret"]["secretName"]
-    assert secret_name.startswith("syntara-runtime-tls-")
+    assert secret_name.startswith("ep-runtime-tls-")
 
     assert len(secret_creations) == 1
     created_secret = secret_creations[0]

@@ -25,7 +25,7 @@ def _invocation() -> WorkloadInvocation:
 
 def test_job_body_is_a_single_attempt_worker_allocation() -> None:
     job = job_body(
-        "syntara-node-attempt",
+        "ep-node-attempt",
         "work-item-id",
         "work-item-id-2",
         "registry.example/node@sha256:abc",
@@ -47,14 +47,14 @@ def test_job_body_is_a_single_attempt_worker_allocation() -> None:
 
 def test_job_body_mounts_runtime_tls_secret_for_the_workload() -> None:
     job = job_body(
-        "syntara-node-attempt",
+        "ep-node-attempt",
         "work-item-id",
         "work-item-id-2",
         "registry.example/node@sha256:abc",
         _invocation(),
         startup=90,
         grace=15,
-        runtime_tls_secret="syntara-runtime-tls-attempt",  # noqa: S106 - resource name, not credential
+        runtime_tls_secret="ep-runtime-tls-attempt",  # noqa: S106 - resource name, not credential
         runtime_tls_fs_group=12345,
     )
 
@@ -63,7 +63,7 @@ def test_job_body_mounts_runtime_tls_secret_for_the_workload() -> None:
     assert pod_spec["volumes"][-1] == {
         "name": "runtime-tls",
         "secret": {
-            "secretName": "syntara-runtime-tls-attempt",
+            "secretName": "ep-runtime-tls-attempt",
             "defaultMode": 0o440,
             "items": [
                 {"key": "server.crt", "path": "server.crt"},
@@ -98,10 +98,10 @@ def test_runtime_tls_secret_is_immutable_and_owned_by_its_job() -> None:
     )
 
     secret = _runtime_tls_secret_body(
-        "syntara-runtime-tls-attempt",
+        "ep-runtime-tls-attempt",
         identity="work-item-id",
         attempt_id="attempt-id",
-        job_name="syntara-node-attempt",
+        job_name="ep-node-attempt",
         job_uid="job-uid",
         material=material,
     )
@@ -112,7 +112,7 @@ def test_runtime_tls_secret_is_immutable_and_owned_by_its_job() -> None:
         {
             "apiVersion": "batch/v1",
             "kind": "Job",
-            "name": "syntara-node-attempt",
+            "name": "ep-node-attempt",
             "uid": "job-uid",
             "controller": False,
             "blockOwnerDeletion": False,
@@ -129,7 +129,7 @@ def test_network_policy_allows_dns_and_excludes_forbidden_workload_ranges() -> N
     policy = network_policy_body(
         "work-item-id",
         "work-item-id-2",
-        "syntara-node-attempt",
+        "ep-node-attempt",
         ["10.0.0.0/8"],
         ["10.20.0.0/16"],
     )

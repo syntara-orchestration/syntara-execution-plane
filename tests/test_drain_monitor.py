@@ -115,6 +115,33 @@ class _WorkStore:
 
 
 @pytest.mark.asyncio
+async def test_run_retries_after_initial_scan_fails() -> None:
+    class UnavailableClusterStore:
+        def __init__(self) -> None:
+            self.list_calls = 0
+            self.retried = asyncio.Event()
+
+        async def list(self, **_: object) -> list[Cluster]:
+            self.list_calls += 1
+            if self.list_calls == 1:
+                raise RuntimeError(_DATABASE_UNAVAILABLE)
+            self.retried.set()
+            return []
+
+    cluster_store = UnavailableClusterStore()
+    monitor = DrainMonitor(
+        _TargetStore([]),  # type: ignore[arg-type]
+        cluster_store,  # type: ignore[arg-type]
+        _WorkStore(drained=True),  # type: ignore[arg-type]
+        monitor_interval=0,
+    )
+    async with _worker_tasks() as group:
+        runner = group.create_task(monitor.run(group))
+        await asyncio.wait_for(cluster_store.retried.wait(), timeout=1)
+        assert not runner.done()
+
+
+@pytest.mark.asyncio
 async def test_monitor_recovers_and_finalizes_persisted_target_and_cluster_drains() -> None:
     cluster = _cluster()
     targets = [_target(cluster_id=cluster.id, is_default=True), _target()]
@@ -174,8 +201,7 @@ async def test_monitor_polls_for_newly_persisted_target_drains() -> None:
         monitor_interval=0,
     )
     async with _worker_tasks() as group:
-        await monitor._scan_draining(group)
-        group.create_task(monitor._monitor_loop(group))
+        group.create_task(monitor.run(group))
         target_store.targets.append(target)
         for _ in range(100):
             if target.id in target_store.finalized:
@@ -211,11 +237,11 @@ async def test_initial_scan_failure_cancels_already_scheduled_drains() -> None:
         raise RuntimeError(_DATABASE_UNAVAILABLE)
 
     monitor._scan_draining = failing_scan  # type: ignore[method-assign]
-    with pytest.raises(ExceptionGroup) as error:
-        async with asyncio.TaskGroup() as group:
-            group.create_task(monitor.run(group))
+    async with _worker_tasks() as group:
+        task = group.create_task(monitor.run(group))
+        await asyncio.wait_for(started.wait(), timeout=1)
+        assert not task.done()
 
-    assert isinstance(error.value.exceptions[0], RuntimeError)
     assert stopped.is_set()
 
 
@@ -280,7 +306,7 @@ async def test_monitor_logs_and_continues_after_a_scan_failure() -> None:
 
     monitor._scan_draining = failing_scan  # type: ignore[method-assign]
     async with _worker_tasks() as group:
-        group.create_task(monitor._monitor_loop(group))
+        group.create_task(monitor.run(group))
         await asyncio.wait_for(retried.wait(), timeout=1)
 
     assert calls > 1
@@ -300,7 +326,7 @@ async def test_monitor_propagates_scan_cancellation() -> None:
 
     monitor._scan_draining = cancelled_scan  # type: ignore[method-assign]
     async with asyncio.TaskGroup() as group:
-        task = group.create_task(monitor._monitor_loop(group))
+        task = group.create_task(monitor.run(group))
         with pytest.raises(asyncio.CancelledError):
             await task
 

@@ -138,7 +138,7 @@ def pod_body(
         "metadata": {
             "name": name,
             "labels": {
-                "app.kubernetes.io/name": "syntara-node",
+                "app.kubernetes.io/name": "ep-node",
                 "app.kubernetes.io/managed-by": "execution-plane",
                 "execution-plane.syntara.io/work-item": identity,
                 "execution-plane.syntara.io/attempt": attempt_id,
@@ -372,7 +372,7 @@ def _runtime_tls_secret_body(
         "metadata": {
             "name": name,
             "labels": {
-                "app.kubernetes.io/name": "syntara-node",
+                "app.kubernetes.io/name": "ep-node",
                 "app.kubernetes.io/managed-by": "execution-plane",
                 "execution-plane.syntara.io/work-item": identity,
                 "execution-plane.syntara.io/attempt": attempt_id,
@@ -422,9 +422,9 @@ def run_job(  # noqa: C901, PLR0912, PLR0915 - one owned cold-start allocation
     runtime_tls_fs_group: int = 65_532,
 ) -> dict[str, Any]:
     """Execute once in a cold-start Job; application data travels only over gRPC."""
-    name = "syntara-node-" + hashlib.sha256(attempt_id.encode()).hexdigest()[:32]
+    name = "ep-node-" + hashlib.sha256(attempt_id.encode()).hexdigest()[:32]
     attempt_hash = hashlib.sha256(attempt_id.encode()).hexdigest()[:20]
-    tls_secret_name = f"syntara-runtime-tls-{attempt_hash}-{secrets.token_hex(4)}"
+    tls_secret_name = f"ep-runtime-tls-{attempt_hash}-{secrets.token_hex(4)}"
     tls_material = issue_runtime_tls_material(
         attempt_id,
         lifetime_seconds=invocation.timeout_seconds + startup + grace + 300,

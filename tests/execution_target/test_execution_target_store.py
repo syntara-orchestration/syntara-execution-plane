@@ -18,6 +18,7 @@ from execution_plane.execution_target.execution_target_store import (
     ExecutionTargetStore,
     TargetNotActivatableError,
     TargetNotEligibleForDefaultError,
+    TargetNotReactivatableError,
 )
 from execution_plane.models.cluster import Cluster, ClusterStatus
 from execution_plane.models.execution_target import BackendType, ExecutionTarget, TargetStatus
@@ -425,6 +426,39 @@ async def test_update_can_change_enabled_state() -> None:
 
     assert result.enabled is False
     assert target.enabled is False
+    await store.close()
+
+
+@pytest.mark.asyncio
+async def test_reactivate_re_enables_a_draining_target() -> None:
+    target = _target(status=TargetStatus.DRAINING)
+    target.enabled = False
+    actor_id = uuid.uuid4()
+    session = _Session(result=_Result(target))
+    store = _store(session)
+
+    result = await store.reactivate(target.id, updated_by=actor_id)
+
+    assert result.enabled is True
+    assert target.enabled is True
+    assert target.status is TargetStatus.ACTIVE
+    assert target.updated_by == actor_id
+    await store.close()
+
+
+@pytest.mark.asyncio
+async def test_reactivate_rejects_a_failed_target() -> None:
+    target = _target(status=TargetStatus.FAILED)
+    target.enabled = False
+    session = _Session(result=_Result(target))
+    store = _store(session)
+
+    with pytest.raises(TargetNotReactivatableError):
+        await store.reactivate(target.id, updated_by=uuid.uuid4())
+
+    assert target.enabled is False
+    assert target.status is TargetStatus.FAILED
+    assert session.rollbacks == 1
     await store.close()
 
 

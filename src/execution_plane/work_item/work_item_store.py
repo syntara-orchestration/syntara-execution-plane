@@ -43,6 +43,7 @@ if TYPE_CHECKING:
 
 _NOTIFY_CHANNEL = "execution_plane_work_items"
 _COMPLETION_NOTIFICATION_CLAIM_SECONDS = 30
+CLAIM_LEASE_SECONDS = 60
 logger = structlog.stdlib.get_logger(__name__)
 
 
@@ -134,7 +135,7 @@ class WorkStore(StoreBase):
 
     async def reserve_one(self) -> WorkItem | None:
         """Reserve one item, or mark it cancelled and return it before placement."""
-        lease_expiry = datetime.now(UTC) - timedelta(seconds=60)
+        lease_expiry = datetime.now(UTC) - timedelta(seconds=CLAIM_LEASE_SECONDS)
         async with self._session_context() as session:
             try:
                 uncertain_result = await session.execute(

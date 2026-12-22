@@ -1,0 +1,174 @@
+---
+name: SCA - Snyk Dependencies
+
+on:
+  schedule:
+    - cron: '23 14 * * *'
+  push:
+    branches: [devel, early-access]
+    paths:
+      - 'pyproject.toml'
+      - 'uv.lock'
+      - 'requirements*.txt'
+      - '.github/workflows/sca-snyk.yml'
+  workflow_dispatch:
+  workflow_call:
+    secrets:
+      SNYK_TOKEN:
+        required: false
+
+permissions:
+  contents: read
+  pull-requests: read
+  security-events: write
+
+jobs:
+  changes:
+    name: Snyk SCA (Identify changes)
+    runs-on: ubuntu-24.04
+    outputs:
+      python: ${{ steps.filter.outputs.python }}
+      has_snyk_token: ${{ steps.token.outputs.has_snyk_token }}
+    steps:
+      - name: Check for Snyk token
+        id: token
+        env:
+          SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+        run: |
+          if [[ -n "$SNYK_TOKEN" ]]; then
+            echo "has_snyk_token=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::SNYK_TOKEN not available - skipping Snyk SCA scan."
+            echo "has_snyk_token=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+      - uses: dorny/paths-filter@de90cc6fb38fc0963ad72b210f1f284cd68cea36 # v3.0.2
+        id: filter
+        with:
+          filters: |
+            python:
+              - 'pyproject.toml'
+              - 'uv.lock'
+              - 'requirements*.txt'
+              - '.github/workflows/sca-snyk.yml'
+
+  snyk-sca-python:
+    name: Snyk SCA (Python)
+    runs-on: ubuntu-24.04
+    needs: changes
+    if: >-
+      needs.changes.outputs.has_snyk_token == 'true'
+      && (needs.changes.outputs.python == 'true'
+          || (github.event.pull_request == null && github.event.merge_group == null))
+    steps:
+      - name: Checkout code to scan
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        with:
+          path: scan
+
+      - name: Set up Python
+        uses: actions/setup-python@0b93645e9fea7318ecaed2b359559ac225c90a2b # v5
+        with:
+          python-version: '3.12'
+
+      - uses: snyk/actions/setup@9adf32b1121593767fc3c057af55b55db032dc04 # v1
+
+      - name: Install scan dependencies
+        working-directory: scan
+        run: python -m pip install -r requirements.txt
+
+      - name: Scan dependencies
+        working-directory: scan
+        env:
+          SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+        run: |
+          rc=0
+          snyk test \
+            --json-file-output=../snyk-scan-python.json \
+            --project-name="${{ github.repository }}/python" \
+            --file=requirements.txt \
+            --package-manager=pip || rc=$?
+          if [[ $rc -gt 1 ]]; then echo "Snyk scan failed (exit $rc)"; exit 1; fi
+
+      - name: Checkout base branch
+        if: github.event.pull_request != null || github.event.merge_group != null
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        with:
+          ref: ${{ github.event.pull_request.base.ref || github.event.merge_group.base_ref }}
+          path: base
+
+      - name: Install base dependencies
+        if: github.event.pull_request != null || github.event.merge_group != null
+        working-directory: base
+        run: python -m pip install -r requirements.txt
+
+      - name: Scan base dependencies
+        if: github.event.pull_request != null || github.event.merge_group != null
+        working-directory: base
+        env:
+          SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+        run: |
+          rc=0
+          snyk test \
+            --json-file-output=../snyk-base-python.json \
+            --project-name="${{ github.repository }}/python" \
+            --file=requirements.txt \
+            --package-manager=pip || rc=$?
+          if [[ $rc -gt 1 ]]; then echo "Snyk scan failed (exit $rc)"; exit 1; fi
+
+      - name: Compare and filter vulnerabilities
+        if: github.event.pull_request != null || github.event.merge_group != null
+        run: |
+          set -euo pipefail
+          base_json="snyk-base-python.json"
+          scan_json="snyk-scan-python.json"
+
+          base_vulns="$(jq -r '.vulnerabilities[]?.id // empty' "$base_json" | sort -u)" || true
+          scan_high_critical="$(jq -r '.vulnerabilities[]? | select(.severity == "high" or .severity == "critical") | .id' "$scan_json" | sort -u)" || true
+          new_vulns="$(comm -13 <(printf '%s\n' "$base_vulns") <(printf '%s\n' "$scan_high_critical"))"
+
+          if [[ -n "$new_vulns" ]]; then
+            echo "NEW HIGH/CRITICAL vulnerabilities introduced by this change:"
+            for vulnerability_id in $new_vulns; do
+              jq -r --arg id "$vulnerability_id" \
+                '.vulnerabilities[] | select(.id == $id) |
+                "  - \(.packageName)@\(.version): \(.title)\n    Severity: \(.severity | ascii_upcase)\n    Fix: \(.upgradePath // ["No fix available"] | join(" -> "))\n"' \
+                "$scan_json"
+            done
+            exit 1
+          fi
+          echo "No new HIGH/CRITICAL vulnerabilities introduced by this change"
+
+      - name: Block on any HIGH/CRITICAL (non-PR events)
+        if: github.event.pull_request == null && github.event.merge_group == null
+        working-directory: scan
+        env:
+          SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+        run: |
+          snyk test \
+            --severity-threshold=high \
+            --project-name="${{ github.repository }}/python" \
+            --file=requirements.txt \
+            --package-manager=pip \
+            --sarif-file-output=snyk-python.sarif \
+            --json-file-output=snyk-python.json
+
+      - name: Upload Snyk results to GitHub Security
+        uses: github/codeql-action/upload-sarif@54f647b7e1bb85c95cddabcd46b0c578ec92bc1a # v4.36.3
+        if: always() && hashFiles('scan/snyk-python.sarif') != ''
+        continue-on-error: true
+        with:
+          sarif_file: scan/snyk-python.sarif
+          category: snyk-sca-python
+
+      - name: Upload Snyk JSON report
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always() && (hashFiles('snyk-scan-python.json') != '' || hashFiles('snyk-base-python.json') != '' || hashFiles('scan/snyk-python.json') != '')
+        with:
+          name: snyk-python-report
+          path: |
+            snyk-scan-python.json
+            snyk-base-python.json
+            scan/snyk-python.json
+          retention-days: 90

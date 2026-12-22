@@ -1,0 +1,51 @@
+---
+name: CI Pre-commit
+
+on:
+  pull_request:
+  merge_group:
+    branches: [devel, early-access]
+  push:
+    branches: [devel, early-access]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-pre-commit-${{ github.head_ref || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  pre-commit:
+    name: Pre-commit
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: 0.12.3
+          enable-cache: true
+          prune-cache: true
+
+      - name: Cache pre-commit
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/pre-commit
+          key: pre-commit-${{ runner.os }}-${{ hashFiles('.pre-commit-config.yaml') }}
+
+      - name: Install project dependencies
+        run: uv sync --locked --all-groups
+
+      - name: Run pre-commit
+        run: uvx --from pre-commit@4.6.2 pre-commit run --all-files
