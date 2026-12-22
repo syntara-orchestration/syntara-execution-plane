@@ -56,8 +56,6 @@ USER 0
 RUN microdnf --disableplugin=subscription-manager install --setopt=install_weak_deps=0 --nodocs -y python3.12 python3.12-pip python3.12-cffi \
     && microdnf clean all
 
-RUN microdnf --disableplugin=subscription-manager upgrade -y glibc libxml2 sqlite-libs shadow-utils \
-    && microdnf clean all
 
 RUN alternatives --install /usr/bin/python3 python3 /usr/bin/python3.12 1
 
