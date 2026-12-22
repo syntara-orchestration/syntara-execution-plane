@@ -22,9 +22,10 @@ def validate_endpoint(value: str) -> str:
         or parsed.password is not None
         or parsed.query
         or parsed.fragment
+        or "\0" in value
         or any(char.isspace() for char in value)
     ):
-        message = "Endpoint must be an HTTPS URL without userinfo, query or fragment"
+        message = "Endpoint must be an HTTPS URL without userinfo, query, fragment or NUL bytes"
         raise ValueError(message)
     _ = parsed.port
     return value

@@ -1,10 +1,12 @@
 """Construct transport-neutral messages from typed command payloads."""
 
 from datetime import UTC, datetime
-from typing import ClassVar
+from typing import ClassVar, Self
 from uuid import UUID, uuid4
 
-from execution_plane_client.protocol import Command, CommandScope, MessageEnvelope, WireModel
+from pydantic import model_validator
+
+from execution_plane_client.protocol import Command, CommandScope, MessageEnvelope, WireModel, validate_json
 
 
 class CommandPayload(WireModel):
@@ -12,6 +14,12 @@ class CommandPayload(WireModel):
 
     command_type: ClassVar[str]
     command_revision: ClassVar[int] = 1
+
+    @model_validator(mode="after")
+    def reject_nul_bytes(self) -> Self:
+        """Reject JSON values PostgreSQL cannot persist or query."""
+        validate_json(self.model_dump(mode="json"), max_bytes=None)
+        return self
 
     def _message_payload(self) -> dict[str, object]:
         return self.model_dump(mode="json")
