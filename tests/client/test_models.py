@@ -6,7 +6,9 @@ from uuid import uuid4
 import pytest
 from pydantic import ValidationError
 
-from execution_plane_client.commands.targets import TargetRegister, TargetUpdate
+from execution_plane_client.commands.clusters import ClusterRegister, ClusterUpdate
+from execution_plane_client.commands.targets import KubernetesPlacement, TargetRegister, TargetUpdate
+from execution_plane_client.commands.work import WorkExecute
 from execution_plane_client.models.cluster import ClusterListParams, ClusterRead
 from execution_plane_client.models.execution_target import (
     ExecutionTargetCreate,
@@ -18,6 +20,7 @@ from execution_plane_client.models.execution_target import (
 )
 from execution_plane_client.models.shared import ResourcesResponse
 from execution_plane_client.models.work_item import WorkItemListParams, WorkItemRead
+from execution_plane_client.types import BackendType
 
 
 def _work_item_payload() -> dict[str, object]:
@@ -159,7 +162,7 @@ def test_execution_target_write_contracts_build_shared_commands() -> None:
         resource_id=uuid4(),
         cluster_id=uuid4(),
         name=create.name,
-        backend_type="kubernetes",
+        backend_type=BackendType.KUBERNETES,
         endpoint="https://cluster.example",
         credential_ref=uuid4(),
         placement=create.placement,
@@ -168,6 +171,7 @@ def test_execution_target_write_contracts_build_shared_commands() -> None:
     )
 
     assert register.placement is create.placement
+    assert isinstance(register.placement, KubernetesPlacement)
     assert register.placement.namespace == "workloads"
 
     update = ExecutionTargetUpdate.model_validate({"name": "renamed"})
@@ -182,6 +186,43 @@ def test_execution_target_update_rejects_empty_and_null_patches() -> None:
 
     with pytest.raises(ValidationError, match="cannot be null"):
         ExecutionTargetUpdate.model_validate({"name": None})
+
+
+def test_command_payloads_reject_nul_bytes() -> None:
+    target_register = {
+        "resource_id": uuid4(),
+        "cluster_id": uuid4(),
+        "name": "batch",
+        "backend_type": "kubernetes",
+        "endpoint": "https://cluster.example",
+        "credential_ref": uuid4(),
+        "placement": {"type": "kubernetes", "namespace": "workloads"},
+    }
+    cluster_register = {
+        "resource_id": uuid4(),
+        "name": "cluster",
+        "endpoint": "https://cluster.example",
+        "credential_ref": uuid4(),
+    }
+    work_execute = {
+        "work_item_id": uuid4(),
+        "runtime_context": {"execution": {"id": "abc"}},
+        "image": "node:test",
+        "invocation": {"step_revision_id": "script.v1", "inputs": {}, "timeout_seconds": 30},
+    }
+
+    with pytest.raises(ValidationError, match="JSON strings cannot contain NUL bytes"):
+        ClusterRegister.model_validate({**cluster_register, "name": "clu\0ster"})
+    with pytest.raises(ValidationError, match="JSON object keys cannot contain NUL bytes"):
+        ClusterUpdate.model_validate({"resource_id": uuid4(), "labels": {"en\0v": "test"}})
+    with pytest.raises(ValidationError, match="JSON strings cannot contain NUL bytes"):
+        WorkExecute.model_validate({**work_execute, "runtime_context": {"execution": {"id": "ab\0c"}}})
+    with pytest.raises(ValidationError, match="JSON strings cannot contain NUL bytes"):
+        TargetRegister.model_validate({**target_register, "name": "ba\0tch"})
+    with pytest.raises(ValidationError, match="JSON strings cannot contain NUL bytes"):
+        TargetRegister.model_validate({**target_register, "labels": {"env": "te\0st"}})
+    with pytest.raises(ValidationError, match="Endpoint must be an HTTPS URL"):
+        TargetRegister.model_validate({**target_register, "endpoint": "https://cluster.example\0"})
 
 
 def test_execution_target_lifecycle_results_are_shared_contracts() -> None:

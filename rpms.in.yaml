@@ -8,10 +8,15 @@ packages:
   - python3.12-pip
   - python3.12-cffi
 
-# glibc ships preinstalled in ubi9/ubi-minimal, so it belongs in
-# upgradePackages (dnf upgrade), not packages (dnf install, a no-op for it).
+# glibc, sqlite-libs and shadow-utils ship preinstalled in ubi9/ubi-minimal, so
+# they belong in upgradePackages (dnf upgrade), not packages (dnf install,
+# a no-op for them). libxml2 is upgraded explicitly in the Containerfile
+# and pinned here for the hermetic lock.
 upgradePackages:
   - glibc
+  - libxml2
+  - sqlite-libs
+  - shadow-utils
 
 contentOrigin:
   repos:

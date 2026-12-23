@@ -35,12 +35,17 @@ def validate_json(value: object, *, max_bytes: int | None = MAX_PAYLOAD_BYTES) -
     while pending:
         item = pending.pop()
         if type(item) is dict:
-            if any(not isinstance(key, str) for key in item):
+            if any(not isinstance(key, str) or "\0" in key for key in item):
                 message = "JSON object keys must be strings"
+                if all(isinstance(key, str) for key in item):
+                    message = "JSON object keys cannot contain NUL bytes"
                 raise ValueError(message)
             pending.extend(item.values())
         elif type(item) is list:
             pending.extend(item)
+        elif type(item) is str and "\0" in item:
+            message = "JSON strings cannot contain NUL bytes"
+            raise ValueError(message)
         elif item is not None and type(item) not in (str, bool, int, float):
             message = "Payload must contain JSON values only"
             raise ValueError(message)
