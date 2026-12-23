@@ -3,14 +3,25 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
+import pytest
 import uvicorn
-
-if TYPE_CHECKING:
-    import pytest
+from fastapi import HTTPException
+from starlette.requests import Request
 
 from execution_plane.api import main as api_main
+
+
+@pytest.mark.parametrize("query_string", [b"name=%00", b"labels[%00]=value", b"runtime_context[x]=value%00"])
+def test_filter_extraction_rejects_nul_bytes(query_string: bytes) -> None:
+    request = Request(scope={"type": "http", "method": "GET", "path": "/", "query_string": query_string, "headers": []})
+
+    with pytest.raises(HTTPException) as error:
+        api_main._extract_filters(request)
+
+    assert error.value.status_code == 422
+    assert error.value.detail == "Filter key or value contains a NUL byte"
 
 
 async def test_api_lifespan_owns_one_engine() -> None:
