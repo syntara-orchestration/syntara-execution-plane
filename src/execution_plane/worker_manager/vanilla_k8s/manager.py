@@ -581,6 +581,8 @@ def _map_result(frame: dict[str, Any], output_config: dict[str, str] | None) -> 
     if result.status_code != 0:
         # Extract error information from error_result
         error_result = result.error_result or {}
+        if output is None and isinstance(error_output := error_result.get("output"), Mapping):
+            output = _select_output(_thaw_json_object(error_output), output_config)
         error_code = error_result.get("code", "UNKNOWN_ERROR")
         error_message = error_result.get("message", "Step failed")
         retryable = error_result.get("retryable", False)
