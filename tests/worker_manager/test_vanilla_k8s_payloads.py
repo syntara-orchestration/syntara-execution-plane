@@ -212,6 +212,33 @@ def test_node_result_preserves_partial_output_on_failure() -> None:
     assert exc_info.value.details["retryable"] is True
 
 
+@pytest.mark.parametrize("output_config", [None, {}, {"status_code": "${result.status_code}"}])
+def test_node_result_selects_structured_error_output(output_config) -> None:
+    response = {"status_code": 503, "body": {"items": ["fixture"]}}
+    frame = {
+        "result": ContainerResult(
+            "sha256:" + "a" * 64,
+            status_code=1,
+            error_result={
+                "category": "dependency",
+                "code": "DEPENDENCY_FAILED",
+                "message": "HTTP 503",
+                "retryable": True,
+                "output": response,
+            },
+            error_schema_digest="sha256:" + "b" * 64,
+        ),
+    }
+
+    with pytest.raises(NodeExecutionError) as exc_info:
+        _map_result(frame, output_config)
+    assert exc_info.value.details["status_code"] == 1
+    assert exc_info.value.details["retryable"] is True
+    assert exc_info.value.output == (
+        response if output_config is None else {key: response[key] for key in output_config}
+    )
+
+
 @pytest.mark.parametrize("status_code", [0, 17])
 async def test_sdk_result_is_persisted_before_transport_cleanup(monkeypatch, status_code) -> None:
     from types import SimpleNamespace
